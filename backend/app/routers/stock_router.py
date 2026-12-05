@@ -13,7 +13,7 @@ from app.services.data_fetcher import NSE_OVERRIDES, BSE_FALLBACKS, get_live_pri
 
 router = APIRouter(prefix="/api/stock", tags=["Stock"])
 
-# Cache for overview data: {symbol: {data..., "_ts": timestamp}}
+# Cache for overview data: {symbol: {data..., "_ts": timestamp, "_has_details": bool}}
 _overview_cache: dict = {}
 # Locks for stale-while-revalidate
 _overview_locks: dict = {}
@@ -21,6 +21,7 @@ _overview_refresh_in_progress: set = set()
 _overview_locks_lock = threading.Lock()
 
 OVERVIEW_TTL = 1800  # 30 minutes
+OVERVIEW_TTL_NO_DETAILS = 60  # 60 seconds when details unavailable
 
 # Fields to extract from yfinance info
 OVERVIEW_FIELDS = [
@@ -109,7 +110,7 @@ def _fetch_overview_background(symbol: str, ticker_sym: str) -> None:
             else:
                 data[field] = val
 
-        _overview_cache[symbol] = {**data, "_ts": time.time()}
+        _overview_cache[symbol] = {**data, "_ts": time.time(), "_has_details": True}
     except Exception as e:
         print(f"[overview bg] {ticker_sym}: {e}")
     finally:
@@ -124,15 +125,67 @@ def _has_company_details(data: dict) -> bool:
     return bool(long_name and str(long_name).strip()) or bool(short_name and str(short_name).strip())
 
 
+def _is_known_symbol(symbol: str) -> bool:
+    """Check if symbol is in NSE_OVERRIDES, BSE_FALLBACKS, or DEFAULT_WATCHLIST."""
+    from app.services.data_fetcher import NSE_OVERRIDES as NSE_OVERRIDES_LOCAL, BSE_FALLBACKS as BSE_FALLBACKS_LOCAL
+    from app.routers.market import DEFAULT_WATCHLIST
+    return symbol in NSE_OVERRIDES_LOCAL or symbol in BSE_FALLBACKS_LOCAL or symbol in DEFAULT_WATCHLIST
+
+
+def _fetch_fast_info_fields(ticker_sym: str) -> dict:
+    """Fetch day low/high, 52-week low/high, market cap from fast_info."""
+    result = {}
+    try:
+        import yfinance as yf
+        ticker = yf.Ticker(ticker_sym)
+        fi = ticker.fast_info
+        # day low/high
+        try:
+            day_low = fi.day_low
+            if day_low is not None and day_low == day_low:
+                result["regularMarketDayLow"] = day_low
+        except Exception:
+            pass
+        try:
+            day_high = fi.day_high
+            if day_high is not None and day_high == day_high:
+                result["regularMarketDayHigh"] = day_high
+        except Exception:
+            pass
+        # 52-week low/high
+        try:
+            year_low = fi.fifty_two_week_low
+            if year_low is not None and year_low == year_low:
+                result["fiftyTwoWeekLow"] = year_low
+        except Exception:
+            pass
+        try:
+            year_high = fi.fifty_two_week_high
+            if year_high is not None and year_high == year_high:
+                result["fiftyTwoWeekHigh"] = year_high
+        except Exception:
+            pass
+        # market cap
+        try:
+            market_cap = fi.market_cap
+            if market_cap is not None and market_cap == market_cap:
+                result["marketCap"] = market_cap
+        except Exception:
+            pass
+    except Exception:
+        pass
+    return result
+
+
 @router.get("/{symbol}/overview")
 def get_overview(symbol: str):
     symbol = symbol.upper().strip()
     now = time.time()
     cached = _overview_cache.get(symbol)
 
-    # Fresh cache hit
-    if cached and (now - cached["_ts"]) < OVERVIEW_TTL:
-        result = {k: v for k, v in cached.items() if k != "_ts"}
+    # Fresh cache hit with details
+    if cached and cached.get("_has_details") and (now - cached["_ts"]) < OVERVIEW_TTL:
+        result = {k: v for k, v in cached.items() if k not in ("_ts", "_has_details")}
         # Add live price fields
         try:
             quote = get_live_price(symbol)
@@ -147,7 +200,6 @@ def get_overview(symbol: str):
         except HTTPException:
             raise
         except Exception:
-            # If quote fails, return fundamentals without live fields
             result["price"] = None
             result["change"] = None
             result["change_pct"] = None
@@ -156,16 +208,13 @@ def get_overview(symbol: str):
             result["day_high"] = result.get("regularMarketDayHigh")
             result["week52_low"] = result.get("fiftyTwoWeekLow")
             result["week52_high"] = result.get("fiftyTwoWeekHigh")
-        # Check for simulated data without company details
-        if result.get("data_source") == "simulated" and not _has_company_details(result):
-            raise HTTPException(404, f"Symbol not found: {symbol}")
+        result["details_available"] = True
         return result
 
-    # Stale cache - return stale and trigger background refresh
-    if cached and (now - cached["_ts"]) >= OVERVIEW_TTL:
-        stale_result = {k: v for k, v in cached.items() if k != "_ts"}
+    # Stale cache with details - return stale and trigger background refresh
+    if cached and cached.get("_has_details") and (now - cached["_ts"]) >= OVERVIEW_TTL:
+        stale_result = {k: v for k, v in cached.items() if k not in ("_ts", "_has_details")}
         candidates = _candidates(symbol)
-        # Try first candidate for background refresh
         if candidates:
             threading.Thread(
                 target=_fetch_overview_background,
@@ -194,14 +243,13 @@ def get_overview(symbol: str):
             stale_result["day_high"] = stale_result.get("regularMarketDayHigh")
             stale_result["week52_low"] = stale_result.get("fiftyTwoWeekLow")
             stale_result["week52_high"] = stale_result.get("fiftyTwoWeekHigh")
-        # Check for simulated data without company details
-        if stale_result.get("data_source") == "simulated" and not _has_company_details(stale_result):
-            raise HTTPException(404, f"Symbol not found: {symbol}")
+        stale_result["details_available"] = True
         return stale_result
 
-    # No cache - fetch synchronously
+    # No fresh cache with details - try to fetch company details
     candidates = _candidates(symbol)
-    last_error = None
+    details_data = None
+    details_fetched = False
 
     for ticker_sym in candidates:
         try:
@@ -217,73 +265,69 @@ def get_overview(symbol: str):
                 else:
                     data[field] = val
 
-            _overview_cache[symbol] = {**data, "_ts": time.time()}
-            # Add live price fields
-            try:
-                quote = get_live_price(symbol)
-                data["price"] = quote.get("price")
-                data["change"] = quote.get("change")
-                data["change_pct"] = quote.get("changePct")
-                data["data_source"] = quote.get("source", "yfinance")
-                data["day_low"] = data.get("regularMarketDayLow")
-                data["day_high"] = data.get("regularMarketDayHigh")
-                data["week52_low"] = data.get("fiftyTwoWeekLow")
-                data["week52_high"] = data.get("fiftyTwoWeekHigh")
-            except HTTPException:
-                raise
-            except Exception:
-                data["price"] = None
-                data["change"] = None
-                data["change_pct"] = None
-                data["data_source"] = None
-                data["day_low"] = data.get("regularMarketDayLow")
-                data["day_high"] = data.get("regularMarketDayHigh")
-                data["week52_low"] = data.get("fiftyTwoWeekLow")
-                data["week52_high"] = data.get("fiftyTwoWeekHigh")
-            # Check for simulated data without company details
-            if data.get("data_source") == "simulated" and not _has_company_details(data):
-                # Remove from cache since we're raising 404
-                _overview_cache.pop(symbol, None)
-                raise HTTPException(404, f"Symbol not found: {symbol}")
-            return data
-
-        except HTTPException:
-            raise
+            if _has_company_details(data):
+                details_data = data
+                details_fetched = True
+                _overview_cache[symbol] = {**data, "_ts": time.time(), "_has_details": True}
+                break
         except Exception as e:
-            last_error = e
-            print(f"[overview] {ticker_sym}: {e}")
+            print(f"[overview details] {ticker_sym}: {e}")
             continue
 
-    # All candidates failed
-    if cached:
-        stale_result = {k: v for k, v in cached.items() if k != "_ts"}
-        try:
-            quote = get_live_price(symbol)
-            stale_result["price"] = quote.get("price")
-            stale_result["change"] = quote.get("change")
-            stale_result["change_pct"] = quote.get("changePct")
-            stale_result["data_source"] = quote.get("source", "yfinance")
-            stale_result["day_low"] = stale_result.get("regularMarketDayLow")
-            stale_result["day_high"] = stale_result.get("regularMarketDayHigh")
-            stale_result["week52_low"] = stale_result.get("fiftyTwoWeekLow")
-            stale_result["week52_high"] = stale_result.get("fiftyTwoWeekHigh")
-        except HTTPException:
-            raise
-        except Exception:
-            stale_result["price"] = None
-            stale_result["change"] = None
-            stale_result["change_pct"] = None
-            stale_result["data_source"] = None
-            stale_result["day_low"] = stale_result.get("regularMarketDayLow")
-            stale_result["day_high"] = stale_result.get("regularMarketDayHigh")
-            stale_result["week52_low"] = stale_result.get("fiftyTwoWeekLow")
-            stale_result["week52_high"] = stale_result.get("fiftyTwoWeekHigh")
-        # Check for simulated data without company details
-        if stale_result.get("data_source") == "simulated" and not _has_company_details(stale_result):
-            raise HTTPException(404, f"Symbol not found: {symbol}")
-        return stale_result
+    # If details not fetched, try fast_info for basic fields
+    if not details_fetched:
+        fast_info_data = {}
+        for ticker_sym in candidates:
+            try:
+                fast_info_data = _fetch_fast_info_fields(ticker_sym)
+                if fast_info_data:
+                    break
+            except Exception:
+                continue
 
-    raise HTTPException(404, f"No overview data for {symbol}: {last_error}")
+        # Build minimal data with fast_info fields
+        data = {"symbol": symbol}
+        for field in OVERVIEW_FIELDS:
+            data[field] = None
+        # Override with fast_info data
+        for key, val in fast_info_data.items():
+            data[key] = val
+
+        # Cache without details for short TTL
+        _overview_cache[symbol] = {**data, "_ts": time.time(), "_has_details": False}
+        details_data = data
+
+    # Add live price fields
+    try:
+        quote = get_live_price(symbol)
+        details_data["price"] = quote.get("price")
+        details_data["change"] = quote.get("change")
+        details_data["change_pct"] = quote.get("changePct")
+        details_data["data_source"] = quote.get("source", "yfinance")
+        details_data["day_low"] = details_data.get("regularMarketDayLow")
+        details_data["day_high"] = details_data.get("regularMarketDayHigh")
+        details_data["week52_low"] = details_data.get("fiftyTwoWeekLow")
+        details_data["week52_high"] = details_data.get("fiftyTwoWeekHigh")
+    except HTTPException:
+        raise
+    except Exception:
+        details_data["price"] = None
+        details_data["change"] = None
+        details_data["change_pct"] = None
+        details_data["data_source"] = None
+        details_data["day_low"] = details_data.get("regularMarketDayLow")
+        details_data["day_high"] = details_data.get("regularMarketDayHigh")
+        details_data["week52_low"] = details_data.get("fiftyTwoWeekLow")
+        details_data["week52_high"] = details_data.get("fiftyTwoWeekHigh")
+
+    details_data["details_available"] = details_fetched
+
+    # 404 logic: only when symbol unknown, details unavailable, and data_source is simulated
+    if not _is_known_symbol(symbol) and not details_fetched and details_data.get("data_source") == "simulated":
+        _overview_cache.pop(symbol, None)
+        raise HTTPException(404, f"Symbol not found: {symbol}")
+
+    return details_data
 
 
 def _get_news_lock(symbol: str) -> threading.Lock:
