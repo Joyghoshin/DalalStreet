@@ -96,7 +96,7 @@ function getBalanceSheetMetrics(overview: StockOverview): MetricItem[] {
   ];
 }
 
-function renderMetricGrid(metrics: MetricItem[]): JSX.Element {
+function renderMetricGrid(metrics: MetricItem[]): React.JSX.Element {
   return (
     <div style={{
       display: "grid",
