@@ -35,6 +35,10 @@ interface MetricItem {
   tooltip?: string;
 }
 
+function isNum(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v);
+}
+
 function formatMarketCap(cap: number): string {
   if (cap >= 1e12) {
     return `₹${(cap / 1e12).toFixed(2)} L Cr`;
@@ -71,28 +75,28 @@ function formatBookValue(value: number): string {
 
 function getValuationMetrics(overview: StockOverview): MetricItem[] {
   return [
-    { label: "Market Cap", value: overview.marketCap !== undefined ? formatMarketCap(overview.marketCap) : null, tooltip: "Total market value of outstanding shares" },
-    { label: "P/E (TTM)", value: overview.trailingPE !== undefined ? formatRatio(overview.trailingPE) : null, tooltip: "Trailing price-to-earnings ratio" },
-    { label: "Forward P/E", value: overview.forwardPE !== undefined ? formatRatio(overview.forwardPE) : null, tooltip: "Forward price-to-earnings ratio" },
-    { label: "Price / Book", value: overview.priceToBook !== undefined ? formatRatio(overview.priceToBook) : null, tooltip: "Price-to-book ratio" },
-    { label: "EPS (TTM)", value: overview.trailingEps !== undefined ? formatEPS(overview.trailingEps) : null, tooltip: "Trailing earnings per share" },
-    { label: "Forward EPS", value: overview.forwardEps !== undefined ? formatEPS(overview.forwardEps) : null, tooltip: "Forward earnings per share" },
-    { label: "Book Value", value: overview.bookValue !== undefined ? formatBookValue(overview.bookValue) : null, tooltip: "Book value per share" },
+    { label: "Market Cap", value: isNum(overview.marketCap) ? formatMarketCap(overview.marketCap) : null, tooltip: "Total market value of outstanding shares" },
+    { label: "P/E (TTM)", value: isNum(overview.trailingPE) ? formatRatio(overview.trailingPE) : null, tooltip: "Trailing price-to-earnings ratio" },
+    { label: "Forward P/E", value: isNum(overview.forwardPE) ? formatRatio(overview.forwardPE) : null, tooltip: "Forward price-to-earnings ratio" },
+    { label: "Price / Book", value: isNum(overview.priceToBook) ? formatRatio(overview.priceToBook) : null, tooltip: "Price-to-book ratio" },
+    { label: "EPS (TTM)", value: isNum(overview.trailingEps) ? formatEPS(overview.trailingEps) : null, tooltip: "Trailing earnings per share" },
+    { label: "Forward EPS", value: isNum(overview.forwardEps) ? formatEPS(overview.forwardEps) : null, tooltip: "Forward earnings per share" },
+    { label: "Book Value", value: isNum(overview.bookValue) ? formatBookValue(overview.bookValue) : null, tooltip: "Book value per share" },
   ];
 }
 
 function getProfitabilityMetrics(overview: StockOverview): MetricItem[] {
   return [
-    { label: "ROE", value: overview.returnOnEquity !== undefined ? formatPercent(overview.returnOnEquity) : null, tooltip: "Return on equity" },
-    { label: "Profit Margin", value: overview.profitMargins !== undefined ? formatPercent(overview.profitMargins) : null, tooltip: "Net profit margin" },
-    { label: "Operating Margin", value: overview.operatingMargins !== undefined ? formatPercent(overview.operatingMargins) : null, tooltip: "Operating margin" },
-    { label: "Dividend Yield", value: overview.dividendYield !== undefined ? formatDividendYield(overview.dividendYield) : null, tooltip: "Dividend yield percentage" },
+    { label: "ROE", value: isNum(overview.returnOnEquity) ? formatPercent(overview.returnOnEquity) : null, tooltip: "Return on equity" },
+    { label: "Profit Margin", value: isNum(overview.profitMargins) ? formatPercent(overview.profitMargins) : null, tooltip: "Net profit margin" },
+    { label: "Operating Margin", value: isNum(overview.operatingMargins) ? formatPercent(overview.operatingMargins) : null, tooltip: "Operating margin" },
+    { label: "Dividend Yield", value: isNum(overview.dividendYield) ? formatDividendYield(overview.dividendYield) : null, tooltip: "Dividend yield percentage" },
   ];
 }
 
 function getBalanceSheetMetrics(overview: StockOverview): MetricItem[] {
   return [
-    { label: "Debt / Equity", value: overview.debtToEquity !== undefined ? formatDebtToEquity(overview.debtToEquity) : null, tooltip: "Debt-to-equity ratio" },
+    { label: "Debt / Equity", value: isNum(overview.debtToEquity) ? formatDebtToEquity(overview.debtToEquity) : null, tooltip: "Debt-to-equity ratio" },
   ];
 }
 
