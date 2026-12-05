@@ -9,7 +9,7 @@ import threading
 import feedparser
 from urllib.parse import quote_plus
 from fastapi import APIRouter, HTTPException
-from app.services.data_fetcher import NSE_OVERRIDES, BSE_FALLBACKS
+from app.services.data_fetcher import NSE_OVERRIDES, BSE_FALLBACKS, get_live_price
 
 router = APIRouter(prefix="/api/stock", tags=["Stock"])
 
@@ -126,6 +126,29 @@ def get_overview(symbol: str):
     # Fresh cache hit
     if cached and (now - cached["_ts"]) < OVERVIEW_TTL:
         result = {k: v for k, v in cached.items() if k != "_ts"}
+        # Add live price fields
+        try:
+            quote = get_live_price(symbol)
+            result["price"] = quote.get("price")
+            result["change"] = quote.get("change")
+            result["change_pct"] = quote.get("changePct")
+            result["data_source"] = quote.get("source", "yfinance")
+            result["day_low"] = result.get("regularMarketDayLow")
+            result["day_high"] = result.get("regularMarketDayHigh")
+            result["week52_low"] = result.get("fiftyTwoWeekLow")
+            result["week52_high"] = result.get("fiftyTwoWeekHigh")
+        except HTTPException:
+            raise
+        except Exception:
+            # If quote fails, return fundamentals without live fields
+            result["price"] = None
+            result["change"] = None
+            result["change_pct"] = None
+            result["data_source"] = None
+            result["day_low"] = result.get("regularMarketDayLow")
+            result["day_high"] = result.get("regularMarketDayHigh")
+            result["week52_low"] = result.get("fiftyTwoWeekLow")
+            result["week52_high"] = result.get("fiftyTwoWeekHigh")
         return result
 
     # Stale cache - return stale and trigger background refresh
@@ -139,6 +162,28 @@ def get_overview(symbol: str):
                 args=(symbol, candidates[0]),
                 daemon=True
             ).start()
+        # Add live price fields
+        try:
+            quote = get_live_price(symbol)
+            stale_result["price"] = quote.get("price")
+            stale_result["change"] = quote.get("change")
+            stale_result["change_pct"] = quote.get("changePct")
+            stale_result["data_source"] = quote.get("source", "yfinance")
+            stale_result["day_low"] = stale_result.get("regularMarketDayLow")
+            stale_result["day_high"] = stale_result.get("regularMarketDayHigh")
+            stale_result["week52_low"] = stale_result.get("fiftyTwoWeekLow")
+            stale_result["week52_high"] = stale_result.get("fiftyTwoWeekHigh")
+        except HTTPException:
+            raise
+        except Exception:
+            stale_result["price"] = None
+            stale_result["change"] = None
+            stale_result["change_pct"] = None
+            stale_result["data_source"] = None
+            stale_result["day_low"] = stale_result.get("regularMarketDayLow")
+            stale_result["day_high"] = stale_result.get("regularMarketDayHigh")
+            stale_result["week52_low"] = stale_result.get("fiftyTwoWeekLow")
+            stale_result["week52_high"] = stale_result.get("fiftyTwoWeekHigh")
         return stale_result
 
     # No cache - fetch synchronously
@@ -160,6 +205,28 @@ def get_overview(symbol: str):
                     data[field] = val
 
             _overview_cache[symbol] = {**data, "_ts": time.time()}
+            # Add live price fields
+            try:
+                quote = get_live_price(symbol)
+                data["price"] = quote.get("price")
+                data["change"] = quote.get("change")
+                data["change_pct"] = quote.get("changePct")
+                data["data_source"] = quote.get("source", "yfinance")
+                data["day_low"] = data.get("regularMarketDayLow")
+                data["day_high"] = data.get("regularMarketDayHigh")
+                data["week52_low"] = data.get("fiftyTwoWeekLow")
+                data["week52_high"] = data.get("fiftyTwoWeekHigh")
+            except HTTPException:
+                raise
+            except Exception:
+                data["price"] = None
+                data["change"] = None
+                data["change_pct"] = None
+                data["data_source"] = None
+                data["day_low"] = data.get("regularMarketDayLow")
+                data["day_high"] = data.get("regularMarketDayHigh")
+                data["week52_low"] = data.get("fiftyTwoWeekLow")
+                data["week52_high"] = data.get("fiftyTwoWeekHigh")
             return data
 
         except Exception as e:
@@ -170,6 +237,27 @@ def get_overview(symbol: str):
     # All candidates failed
     if cached:
         stale_result = {k: v for k, v in cached.items() if k != "_ts"}
+        try:
+            quote = get_live_price(symbol)
+            stale_result["price"] = quote.get("price")
+            stale_result["change"] = quote.get("change")
+            stale_result["change_pct"] = quote.get("changePct")
+            stale_result["data_source"] = quote.get("source", "yfinance")
+            stale_result["day_low"] = stale_result.get("regularMarketDayLow")
+            stale_result["day_high"] = stale_result.get("regularMarketDayHigh")
+            stale_result["week52_low"] = stale_result.get("fiftyTwoWeekLow")
+            stale_result["week52_high"] = stale_result.get("fiftyTwoWeekHigh")
+        except HTTPException:
+            raise
+        except Exception:
+            stale_result["price"] = None
+            stale_result["change"] = None
+            stale_result["change_pct"] = None
+            stale_result["data_source"] = None
+            stale_result["day_low"] = stale_result.get("regularMarketDayLow")
+            stale_result["day_high"] = stale_result.get("regularMarketDayHigh")
+            stale_result["week52_low"] = stale_result.get("fiftyTwoWeekLow")
+            stale_result["week52_high"] = stale_result.get("fiftyTwoWeekHigh")
         return stale_result
 
     raise HTTPException(404, f"No overview data for {symbol}: {last_error}")
