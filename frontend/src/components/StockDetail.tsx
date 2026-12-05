@@ -2,6 +2,7 @@
 import { useState, useEffect, useRef } from "react";
 import { formatINR, formatChange } from "@/lib/formatters";
 import StockPriceChart from "./StockPriceChart";
+import StockKeyMetrics from "./StockKeyMetrics";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
@@ -19,6 +20,18 @@ interface StockOverview {
   week52_high: number;
   data_source: string;
   timestamp: string;
+  marketCap?: number;
+  trailingPE?: number;
+  forwardPE?: number;
+  priceToBook?: number;
+  trailingEps?: number;
+  forwardEps?: number;
+  bookValue?: number;
+  returnOnEquity?: number;
+  profitMargins?: number;
+  operatingMargins?: number;
+  dividendYield?: number;
+  debtToEquity?: number;
 }
 
 export default function StockDetail() {
@@ -307,9 +320,14 @@ export default function StockDetail() {
               <StockPriceChart symbol={overview.symbol} />
             </div>
 
+            {/* Key Metrics */}
+            <div style={{ marginTop: 24 }}>
+              <StockKeyMetrics overview={overview} />
+            </div>
+
             {/* Placeholder for future sections */}
             <div style={{ marginTop: 24, padding: 16, background: "var(--color-surface-elevated)", border: "1px solid var(--color-surface-border)", borderRadius: 12, color: "#6b7280", fontSize: 13, textAlign: "center" }}>
-              Key metrics, news & AI summary coming soon…
+              News & AI summary coming soon…
             </div>
           </div>
         )}
