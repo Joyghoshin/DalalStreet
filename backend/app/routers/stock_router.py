@@ -7,6 +7,7 @@ Stock news endpoint — Google News RSS, 8 items, https links only, 15 minute ca
 import time
 import threading
 import feedparser
+from urllib.parse import quote_plus
 from fastapi import APIRouter, HTTPException
 from app.services.data_fetcher import NSE_OVERRIDES, BSE_FALLBACKS
 
@@ -191,7 +192,7 @@ def _fetch_news_background(symbol: str) -> None:
             return
         _news_refresh_in_progress.add(f"news:{symbol}")
 
-        query = f"{symbol} stock India"
+        query = quote_plus(f"{symbol} stock India")
         url = GOOGLE_NEWS_RSS.format(query=query)
         feed = feedparser.parse(url)
 
@@ -236,7 +237,7 @@ def get_news(symbol: str):
 
     # No cache - fetch synchronously
     try:
-        query = f"{symbol} stock India"
+        query = quote_plus(f"{symbol} stock India")
         url = GOOGLE_NEWS_RSS.format(query=query)
         feed = feedparser.parse(url)
 
