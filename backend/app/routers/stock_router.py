@@ -2,9 +2,11 @@
 app/routers/stock_router.py
 Stock overview endpoint — fundamentals from yfinance Ticker.info
 with symbol resolution, caching, and stale-while-revalidate.
+Stock news endpoint — Google News RSS, 8 items, https links only, 15 minute cache.
 """
 import time
 import threading
+import feedparser
 from fastapi import APIRouter, HTTPException
 from app.services.data_fetcher import NSE_OVERRIDES, BSE_FALLBACKS
 
@@ -45,6 +47,17 @@ OVERVIEW_FIELDS = [
     "exchange",
     "quoteType",
 ]
+
+
+# News cache: {symbol: {items: [...], "_ts": timestamp}}
+_news_cache: dict = {}
+_news_locks: dict = {}
+_news_refresh_in_progress: set = set()
+_news_locks_lock = threading.Lock()
+
+NEWS_TTL = 900  # 15 minutes
+NEWS_MAX_ITEMS = 8
+GOOGLE_NEWS_RSS = "https://news.google.com/rss/search?q={query}&hl=en-IN&gl=IN&ceid=IN:en"
 
 
 def _candidates(symbol: str) -> list[str]:
@@ -159,3 +172,89 @@ def get_overview(symbol: str):
         return stale_result
 
     raise HTTPException(404, f"No overview data for {symbol}: {last_error}")
+
+
+def _get_news_lock(symbol: str) -> threading.Lock:
+    with _news_locks_lock:
+        if symbol not in _news_locks:
+            _news_locks[symbol] = threading.Lock()
+        return _news_locks[symbol]
+
+
+def _fetch_news_background(symbol: str) -> None:
+    """Background refresh for stale-while-revalidate news"""
+    lock = _get_news_lock(symbol)
+    if not lock.acquire(blocking=False):
+        return
+    try:
+        if f"news:{symbol}" in _news_refresh_in_progress:
+            return
+        _news_refresh_in_progress.add(f"news:{symbol}")
+
+        query = f"{symbol} stock India"
+        url = GOOGLE_NEWS_RSS.format(query=query)
+        feed = feedparser.parse(url)
+
+        items = []
+        for entry in feed.entries[:NEWS_MAX_ITEMS]:
+            link = entry.get("link", "")
+            if link.startswith("https://"):
+                items.append({
+                    "title": entry.get("title", ""),
+                    "link": link,
+                    "published": entry.get("published", ""),
+                    "source": entry.get("source", {}).get("title", "") if entry.get("source") else ""
+                })
+
+        _news_cache[symbol] = {"items": items, "_ts": time.time()}
+    except Exception as e:
+        print(f"[news bg] {symbol}: {e}")
+    finally:
+        _news_refresh_in_progress.discard(f"news:{symbol}")
+        lock.release()
+
+
+@router.get("/{symbol}/news")
+def get_news(symbol: str):
+    symbol = symbol.upper().strip()
+    now = time.time()
+    cached = _news_cache.get(symbol)
+
+    # Fresh cache hit
+    if cached and (now - cached["_ts"]) < NEWS_TTL:
+        return {"items": cached["items"]}
+
+    # Stale cache - return stale and trigger background refresh
+    if cached and (now - cached["_ts"]) >= NEWS_TTL:
+        stale_items = cached["items"]
+        threading.Thread(
+            target=_fetch_news_background,
+            args=(symbol,),
+            daemon=True
+        ).start()
+        return {"items": stale_items}
+
+    # No cache - fetch synchronously
+    try:
+        query = f"{symbol} stock India"
+        url = GOOGLE_NEWS_RSS.format(query=query)
+        feed = feedparser.parse(url)
+
+        items = []
+        for entry in feed.entries[:NEWS_MAX_ITEMS]:
+            link = entry.get("link", "")
+            if link.startswith("https://"):
+                items.append({
+                    "title": entry.get("title", ""),
+                    "link": link,
+                    "published": entry.get("published", ""),
+                    "source": entry.get("source", {}).get("title", "") if entry.get("source") else ""
+                })
+
+        _news_cache[symbol] = {"items": items, "_ts": time.time()}
+        return {"items": items}
+
+    except Exception as e:
+        print(f"[news] {symbol}: {e}")
+        # Return empty list on failure
+        return {"items": []}
