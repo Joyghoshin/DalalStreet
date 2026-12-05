@@ -21,6 +21,7 @@ _overview_refresh_in_progress: set = set()
 _overview_locks_lock = threading.Lock()
 
 OVERVIEW_TTL = 1800  # 30 minutes
+OVERVIEW_TTL_NO_COMPANY = 60  # 1 minute when no company details
 
 # Fields to extract from yfinance info
 OVERVIEW_FIELDS = [
@@ -79,6 +80,16 @@ def _candidates(symbol: str) -> list[str]:
     return result
 
 
+def _is_known_symbol(symbol: str) -> bool:
+    """Check if symbol is in known lists (NSE_OVERRIDES, BSE_FALLBACKS, or default watchlist)."""
+    from app.services.data_fetcher import DEFAULT_WATCHLIST
+    return (
+        symbol in NSE_OVERRIDES
+        or symbol in BSE_FALLBACKS
+        or symbol in DEFAULT_WATCHLIST
+    )
+
+
 def _get_overview_lock(symbol: str) -> threading.Lock:
     with _overview_locks_lock:
         if symbol not in _overview_locks:
@@ -124,6 +135,13 @@ def _has_company_details(data: dict) -> bool:
     return bool(long_name and str(long_name).strip()) or bool(short_name and str(short_name).strip())
 
 
+def _get_ttl_for_data(data: dict) -> int:
+    """Return appropriate TTL based on whether company details are present."""
+    if _has_company_details(data):
+        return OVERVIEW_TTL
+    return OVERVIEW_TTL_NO_COMPANY
+
+
 @router.get("/{symbol}/overview")
 def get_overview(symbol: str):
     symbol = symbol.upper().strip()
@@ -131,7 +149,7 @@ def get_overview(symbol: str):
     cached = _overview_cache.get(symbol)
 
     # Fresh cache hit
-    if cached and (now - cached["_ts"]) < OVERVIEW_TTL:
+    if cached and (now - cached["_ts"]) < _get_ttl_for_data(cached):
         result = {k: v for k, v in cached.items() if k != "_ts"}
         # Add live price fields
         try:
@@ -156,13 +174,13 @@ def get_overview(symbol: str):
             result["day_high"] = result.get("regularMarketDayHigh")
             result["week52_low"] = result.get("fiftyTwoWeekLow")
             result["week52_high"] = result.get("fiftyTwoWeekHigh")
-        # Check for simulated data without company details
-        if result.get("data_source") == "simulated" and not _has_company_details(result):
+        # Check for simulated data without company details - only 404 if NOT a known symbol
+        if result.get("data_source") == "simulated" and not _has_company_details(result) and not _is_known_symbol(symbol):
             raise HTTPException(404, f"Symbol not found: {symbol}")
         return result
 
     # Stale cache - return stale and trigger background refresh
-    if cached and (now - cached["_ts"]) >= OVERVIEW_TTL:
+    if cached and (now - cached["_ts"]) >= _get_ttl_for_data(cached):
         stale_result = {k: v for k, v in cached.items() if k != "_ts"}
         candidates = _candidates(symbol)
         # Try first candidate for background refresh
@@ -194,8 +212,8 @@ def get_overview(symbol: str):
             stale_result["day_high"] = stale_result.get("regularMarketDayHigh")
             stale_result["week52_low"] = stale_result.get("fiftyTwoWeekLow")
             stale_result["week52_high"] = stale_result.get("fiftyTwoWeekHigh")
-        # Check for simulated data without company details
-        if stale_result.get("data_source") == "simulated" and not _has_company_details(stale_result):
+        # Check for simulated data without company details - only 404 if NOT a known symbol
+        if stale_result.get("data_source") == "simulated" and not _has_company_details(stale_result) and not _is_known_symbol(symbol):
             raise HTTPException(404, f"Symbol not found: {symbol}")
         return stale_result
 
@@ -240,8 +258,8 @@ def get_overview(symbol: str):
                 data["day_high"] = data.get("regularMarketDayHigh")
                 data["week52_low"] = data.get("fiftyTwoWeekLow")
                 data["week52_high"] = data.get("fiftyTwoWeekHigh")
-            # Check for simulated data without company details
-            if data.get("data_source") == "simulated" and not _has_company_details(data):
+            # Check for simulated data without company details - only 404 if NOT a known symbol
+            if data.get("data_source") == "simulated" and not _has_company_details(data) and not _is_known_symbol(symbol):
                 # Remove from cache since we're raising 404
                 _overview_cache.pop(symbol, None)
                 raise HTTPException(404, f"Symbol not found: {symbol}")
@@ -278,8 +296,8 @@ def get_overview(symbol: str):
             stale_result["day_high"] = stale_result.get("regularMarketDayHigh")
             stale_result["week52_low"] = stale_result.get("fiftyTwoWeekLow")
             stale_result["week52_high"] = stale_result.get("fiftyTwoWeekHigh")
-        # Check for simulated data without company details
-        if stale_result.get("data_source") == "simulated" and not _has_company_details(stale_result):
+        # Check for simulated data without company details - only 404 if NOT a known symbol
+        if stale_result.get("data_source") == "simulated" and not _has_company_details(stale_result) and not _is_known_symbol(symbol):
             raise HTTPException(404, f"Symbol not found: {symbol}")
         return stale_result
 
