@@ -1,0 +1,321 @@
+"use client";
+import { useState, useEffect, useRef } from "react";
+import { formatINR, formatChange } from "@/lib/formatters";
+
+const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+
+interface StockOverview {
+  symbol: string;
+  company_name: string;
+  exchange: string;
+  sector: string;
+  price: number;
+  change: number;
+  change_pct: number;
+  day_low: number;
+  day_high: number;
+  week52_low: number;
+  week52_high: number;
+  data_source: string;
+  timestamp: string;
+}
+
+export default function StockDetail() {
+  const [symbol, setSymbol] = useState("");
+  const [overview, setOverview] = useState<StockOverview | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const fetchOverview = async (sym: string) => {
+    const s = sym.toUpperCase().trim();
+    if (!s) return;
+    setLoading(true);
+    setError(null);
+    setOverview(null);
+    try {
+      const res = await fetch(`${API}/api/stock/${s}/overview`);
+      if (!res.ok) {
+        if (res.status === 404) throw new Error("Symbol not found");
+        throw new Error(`Request failed (${res.status})`);
+      }
+      const data = await res.json();
+      setOverview(data);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to load");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    fetchOverview(symbol);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      fetchOverview(symbol);
+    }
+  };
+
+  const exchangeDisplay = overview?.exchange === "NSI" ? "NSE" : overview?.exchange;
+
+  const renderRangeBar = (
+    label: string,
+    low: number | undefined,
+    high: number | undefined,
+    current: number | undefined,
+    unit: string = "₹"
+  ) => {
+    if (low === undefined || high === undefined || current === undefined || low === high) {
+      return (
+        <div style={{ marginBottom: 12 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "#6b7280", marginBottom: 4 }}>
+            <span>{label}</span>
+            <span>N/A</span>
+          </div>
+          <div style={{ height: 6, background: "#1f2937", borderRadius: 3, position: "relative" }}>
+            <div style={{ position: "absolute", top: -2, left: "50%", transform: "translateX(-50%)", width: 10, height: 10, background: "#6b7280", borderRadius: "50%", border: "2px solid var(--color-surface-card)" }} />
+          </div>
+        </div>
+      );
+    }
+
+    const pct = ((current - low) / (high - low)) * 100;
+    const clampedPct = Math.max(0, Math.min(100, pct));
+
+    return (
+      <div style={{ marginBottom: 12 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "#6b7280", marginBottom: 4 }}>
+          <span>{label}</span>
+          <span>{unit}{low.toLocaleString("en-IN")} — {unit}{high.toLocaleString("en-IN")}</span>
+        </div>
+        <div style={{ height: 6, background: "#1f2937", borderRadius: 3, position: "relative", overflow: "visible" }}>
+          <div style={{
+            position: "absolute",
+            left: `${clampedPct}%`,
+            top: -2,
+            transform: "translateX(-50%)",
+            width: 10,
+            height: 10,
+            background: "var(--color-accent)",
+            borderRadius: "50%",
+            border: "2px solid var(--color-surface-card)",
+            boxShadow: "0 0 0 2px var(--color-accent)",
+            zIndex: 2,
+          }} />
+          <div style={{
+            position: "absolute",
+            left: `${clampedPct}%`,
+            top: 14,
+            transform: "translateX(-50%)",
+            fontSize: 10,
+            fontFamily: "monospace",
+            color: "var(--color-accent)",
+            fontWeight: 600,
+            whiteSpace: "nowrap",
+          }}>
+            {unit}{current.toLocaleString("en-IN")}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div style={{
+      background: "var(--color-surface-card)",
+      border: "1px solid var(--color-surface-border)",
+      borderRadius: 16,
+      overflow: "hidden",
+      display: "flex",
+      flexDirection: "column",
+      height: "100%",
+      minHeight: 520,
+    }}>
+      {/* Search header */}
+      <div style={{
+        padding: "16px",
+        borderBottom: "1px solid var(--color-surface-border)",
+        background: "var(--color-surface-elevated)",
+      }}>
+        <form onSubmit={handleSubmit} style={{ display: "flex", gap: 8, maxWidth: 400 }}>
+          <input
+            ref={inputRef}
+            type="text"
+            value={symbol}
+            onChange={(e) => setSymbol(e.target.value.toUpperCase())}
+            onKeyDown={handleKeyDown}
+            placeholder="Enter NSE symbol (e.g., RELIANCE, TCS, INFY)..."
+            style={{
+              flex: 1,
+              padding: "10px 14px",
+              fontSize: 13,
+              fontFamily: "monospace",
+              background: "var(--color-surface)",
+              border: "1px solid var(--color-surface-border)",
+              borderRadius: 8,
+              color: "#fff",
+              outline: "none",
+            }}
+            autoFocus
+          />
+          <button
+            type="submit"
+            disabled={loading || !symbol.trim()}
+            style={{
+              padding: "10px 20px",
+              borderRadius: 8,
+              border: "none",
+              cursor: loading || !symbol.trim() ? "not-allowed" : "pointer",
+              fontSize: 13,
+              fontWeight: 700,
+              fontFamily: "monospace",
+              background: loading || !symbol.trim() ? "#374151" : "var(--color-accent)",
+              color: "#fff",
+              transition: "all 0.15s",
+            }}
+          >
+            {loading ? "Loading…" : "Load"}
+          </button>
+        </form>
+      </div>
+
+      {/* Content */}
+      <div style={{ flex: 1, padding: 24, overflow: "auto" }}>
+        {error && (
+          <div style={{
+            padding: "24px",
+            textAlign: "center",
+            color: "#f87171",
+            background: "#7f1d1d20",
+            border: "1px solid #7f1d1d",
+            borderRadius: 12,
+            fontFamily: "monospace",
+          }}>
+            {error}
+          </div>
+        )}
+
+        {loading && !overview && !error && (
+          <div style={{
+            padding: "48px",
+            textAlign: "center",
+            color: "#9ca3af",
+            fontSize: 14,
+          }}>
+            Fetching overview…
+          </div>
+        )}
+
+        {overview && (
+          <div style={{ maxWidth: 800 }}>
+            {/* Header with company info */}
+            <div style={{ marginBottom: 24 }}>
+              <div style={{ display: "flex", alignItems: "baseline", gap: 12, flexWrap: "wrap", marginBottom: 8 }}>
+                <h2 style={{ margin: 0, fontSize: 24, fontWeight: 700, color: "#fff" }}>
+                  {overview.company_name}
+                </h2>
+                <span style={{
+                  fontSize: 14,
+                  fontWeight: 600,
+                  color: "var(--color-accent)",
+                  fontFamily: "monospace",
+                  background: "var(--color-surface-elevated)",
+                  padding: "4px 10px",
+                  borderRadius: 6,
+                  border: "1px solid var(--color-surface-border)",
+                }}>
+                  {overview.symbol}
+                </span>
+                <span style={{
+                  fontSize: 11,
+                  color: "#6b7280",
+                  background: "var(--color-surface-elevated)",
+                  padding: "4px 10px",
+                  borderRadius: 6,
+                  border: "1px solid var(--color-surface-border)",
+                  fontFamily: "monospace",
+                }}>
+                  {exchangeDisplay}
+                </span>
+                {overview.sector && (
+                  <span style={{
+                    fontSize: 11,
+                    color: "#9ca3af",
+                    background: "var(--color-surface-elevated)",
+                    padding: "4px 10px",
+                    borderRadius: 6,
+                    border: "1px solid var(--color-surface-border)",
+                  }}>
+                    {overview.sector}
+                  </span>
+                )}
+              </div>
+
+              {/* Price and change */}
+              <div style={{ display: "flex", alignItems: "baseline", gap: 16, flexWrap: "wrap", marginBottom: 16 }}>
+                <div style={{ fontSize: 36, fontWeight: 700, fontFamily: "monospace", color: "#fff" }}>
+                  {formatINR(overview.price)}
+                </div>
+                <div style={{
+                  fontSize: 18,
+                  fontWeight: 600,
+                  fontFamily: "monospace",
+                  color: overview.change >= 0 ? "var(--color-profit)" : "var(--color-loss)",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                }}>
+                  {formatChange(overview.change, overview.change_pct)}
+                </div>
+              </div>
+
+              {/* Data source badge */}
+              <div style={{ fontSize: 11, color: "#6b7280", fontFamily: "monospace" }}>
+                Data source: <span style={{ color: "#9ca3af" }}>{overview.data_source}</span>
+                {overview.timestamp && (
+                  <> · Updated <span style={{ color: "#9ca3af" }}>{new Date(overview.timestamp).toLocaleString()}</span></>
+                )}
+              </div>
+            </div>
+
+            {/* Range bars */}
+            <div style={{
+              background: "var(--color-surface-elevated)",
+              border: "1px solid var(--color-surface-border)",
+              borderRadius: 12,
+              padding: 20,
+            }}>
+              <h3 style={{ margin: "0 0 16px", fontSize: 12, fontWeight: 600, color: "#9ca3af", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                Price Ranges
+              </h3>
+              <div style={{ display: "grid", gap: 16 }}>
+                {renderRangeBar("Day Range", overview.day_low, overview.day_high, overview.price)}
+                {renderRangeBar("52-Week Range", overview.week52_low, overview.week52_high, overview.price)}
+              </div>
+            </div>
+
+            {/* Placeholder for future sections */}
+            <div style={{ marginTop: 24, padding: 16, background: "var(--color-surface-elevated)", border: "1px solid var(--color-surface-border)", borderRadius: 12, color: "#6b7280", fontSize: 13, textAlign: "center" }}>
+              Chart, key metrics, news & AI summary coming soon…
+            </div>
+          </div>
+        )}
+
+        {!overview && !loading && !error && (
+          <div style={{
+            padding: "48px",
+            textAlign: "center",
+            color: "#6b7280",
+            fontSize: 14,
+          }}>
+            Enter a symbol above to view stock details
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -11,7 +11,7 @@ const DEFAULT_SYMBOLS = [
   "SBIN","BHARTIARTL","KOTAKBANK","WIPRO","TATAMOTORS",
 ];
 
-type Tab = "chat" | "trade" | "algo" | "backtest" | "learn" | "portfolio";
+type Tab = "chat" | "trade" | "algo" | "backtest" | "learn" | "portfolio" | "stocks";
 
 const TradePanel = dynamic(() => import("@/components/TradePanel").then(m => m.default), {
   loading: () => <div style={{ height: 520, background: "var(--color-surface-card)", border: "1px solid var(--color-surface-border)", borderRadius: 16, display: "flex", alignItems: "center", justifyContent: "center", color: "#9ca3af" }}>Loading…</div>,
@@ -30,6 +30,10 @@ const Learn = dynamic(() => import("@/components/Learn").then(m => m.default), {
 });
 const Portfolio = dynamic(() => import("@/components/Portfolio").then(m => m.default), {
   loading: () => <div style={{ height: 520, background: "var(--color-surface-card)", border: "1px solid var(--color-surface-border)", borderRadius: 16, display: "flex", alignItems: "center", justifyContent: "center", color: "#9ca3af" }}>Loading…</div>,
+});
+const StockDetail = dynamic(() => import("@/components/StockDetail").then(m => m.default), {
+  loading: () => <div style={{ height: 520, background: "var(--color-surface-card)", border: "1px solid var(--color-surface-border)", borderRadius: 16, display: "flex", alignItems: "center", justifyContent: "center", color: "#9ca3af" }}>Loading…</div>,
+  ssr: false,
 });
 
 export default function Dashboard() {
@@ -103,6 +107,7 @@ export default function Dashboard() {
             <button className="h-10 md:h-auto px-2 md:px-2.5" style={tabStyle("backtest")}  onClick={() => setActiveTab("backtest")}>🔬 Backtest</button>
             <button className="h-10 md:h-auto px-2 md:px-2.5" style={tabStyle("learn")}     onClick={() => setActiveTab("learn")}>🎓 Learn</button>
             <button className="h-10 md:h-auto px-2 md:px-2.5" style={tabStyle("portfolio")} onClick={() => setActiveTab("portfolio")}>💼 Portfolio</button>
+            <button className="h-10 md:h-auto px-2 md:px-2.5" style={tabStyle("stocks")}    onClick={() => setActiveTab("stocks")}>📊 Stocks</button>
           </div>
 
           {activeTab === "chat"      && <AIChat />}
@@ -111,6 +116,7 @@ export default function Dashboard() {
           {activeTab === "backtest"  && <Backtest />}
           {activeTab === "learn"     && <Learn />}
           {activeTab === "portfolio" && <Portfolio refreshKey={refreshKey} />}
+          {activeTab === "stocks"    && <StockDetail />}
         </div>
       </main>
     </div>
