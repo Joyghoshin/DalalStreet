@@ -192,12 +192,12 @@ def _fetch_news_background(symbol: str) -> None:
             return
         _news_refresh_in_progress.add(f"news:{symbol}")
 
-        query = quote_plus(f"{symbol} stock India")
+        query = quote_plus(f"{symbol} stock India when:7d")
         url = GOOGLE_NEWS_RSS.format(query=query)
         feed = feedparser.parse(url)
 
         items = []
-        for entry in feed.entries[:NEWS_MAX_ITEMS]:
+        for entry in feed.entries:
             link = entry.get("link", "")
             if link.startswith("https://"):
                 items.append({
@@ -207,7 +207,13 @@ def _fetch_news_background(symbol: str) -> None:
                     "source": entry.get("source", {}).get("title", "") if entry.get("source") else ""
                 })
 
-        _news_cache[symbol] = {"items": items, "_ts": time.time()}
+        # Sort by published date, newest first
+        items.sort(key=lambda x: x.get("published", ""), reverse=True)
+        items = items[:NEWS_MAX_ITEMS]
+
+        # Only cache if we got items
+        if items:
+            _news_cache[symbol] = {"items": items, "_ts": time.time()}
     except Exception as e:
         print(f"[news bg] {symbol}: {e}")
     finally:
@@ -237,12 +243,12 @@ def get_news(symbol: str):
 
     # No cache - fetch synchronously
     try:
-        query = quote_plus(f"{symbol} stock India")
+        query = quote_plus(f"{symbol} stock India when:7d")
         url = GOOGLE_NEWS_RSS.format(query=query)
         feed = feedparser.parse(url)
 
         items = []
-        for entry in feed.entries[:NEWS_MAX_ITEMS]:
+        for entry in feed.entries:
             link = entry.get("link", "")
             if link.startswith("https://"):
                 items.append({
@@ -252,7 +258,13 @@ def get_news(symbol: str):
                     "source": entry.get("source", {}).get("title", "") if entry.get("source") else ""
                 })
 
-        _news_cache[symbol] = {"items": items, "_ts": time.time()}
+        # Sort by published date, newest first
+        items.sort(key=lambda x: x.get("published", ""), reverse=True)
+        items = items[:NEWS_MAX_ITEMS]
+
+        # Only cache if we got items
+        if items:
+            _news_cache[symbol] = {"items": items, "_ts": time.time()}
         return {"items": items}
 
     except Exception as e:
