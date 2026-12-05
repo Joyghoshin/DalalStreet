@@ -7,6 +7,7 @@ import os
 from app.routers import market, portfolio, chat
 from app.routers import backtest_router
 from app.routers import chart_router
+from app.routers import stock_router
 from app.services.data_fetcher import warm_cache
 from app.routers.market import DEFAULT_WATCHLIST, INDICES
 
@@ -53,6 +54,7 @@ app.include_router(portfolio.router,       prefix="/api/portfolio", tags=["Portf
 app.include_router(chat.router,            prefix="/api/chat",      tags=["AI Chat"])
 app.include_router(backtest_router.router, prefix="/api/backtest",  tags=["Backtest"])
 app.include_router(chart_router.router)    # prefix already set to /api/chart inside
+app.include_router(stock_router.router)    # prefix already set to /api/stock inside
 
 @app.get("/")
 def root():
