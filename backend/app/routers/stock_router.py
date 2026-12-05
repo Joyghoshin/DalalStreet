@@ -117,6 +117,13 @@ def _fetch_overview_background(symbol: str, ticker_sym: str) -> None:
         lock.release()
 
 
+def _has_company_details(data: dict) -> bool:
+    """Check if company details (longName or shortName) are present and non-empty."""
+    long_name = data.get("longName")
+    short_name = data.get("shortName")
+    return bool(long_name and str(long_name).strip()) or bool(short_name and str(short_name).strip())
+
+
 @router.get("/{symbol}/overview")
 def get_overview(symbol: str):
     symbol = symbol.upper().strip()
@@ -149,6 +156,9 @@ def get_overview(symbol: str):
             result["day_high"] = result.get("regularMarketDayHigh")
             result["week52_low"] = result.get("fiftyTwoWeekLow")
             result["week52_high"] = result.get("fiftyTwoWeekHigh")
+        # Check for simulated data without company details
+        if result.get("data_source") == "simulated" and not _has_company_details(result):
+            raise HTTPException(404, f"Symbol not found: {symbol}")
         return result
 
     # Stale cache - return stale and trigger background refresh
@@ -184,6 +194,9 @@ def get_overview(symbol: str):
             stale_result["day_high"] = stale_result.get("regularMarketDayHigh")
             stale_result["week52_low"] = stale_result.get("fiftyTwoWeekLow")
             stale_result["week52_high"] = stale_result.get("fiftyTwoWeekHigh")
+        # Check for simulated data without company details
+        if stale_result.get("data_source") == "simulated" and not _has_company_details(stale_result):
+            raise HTTPException(404, f"Symbol not found: {symbol}")
         return stale_result
 
     # No cache - fetch synchronously
@@ -227,8 +240,15 @@ def get_overview(symbol: str):
                 data["day_high"] = data.get("regularMarketDayHigh")
                 data["week52_low"] = data.get("fiftyTwoWeekLow")
                 data["week52_high"] = data.get("fiftyTwoWeekHigh")
+            # Check for simulated data without company details
+            if data.get("data_source") == "simulated" and not _has_company_details(data):
+                # Remove from cache since we're raising 404
+                _overview_cache.pop(symbol, None)
+                raise HTTPException(404, f"Symbol not found: {symbol}")
             return data
 
+        except HTTPException:
+            raise
         except Exception as e:
             last_error = e
             print(f"[overview] {ticker_sym}: {e}")
@@ -258,6 +278,9 @@ def get_overview(symbol: str):
             stale_result["day_high"] = stale_result.get("regularMarketDayHigh")
             stale_result["week52_low"] = stale_result.get("fiftyTwoWeekLow")
             stale_result["week52_high"] = stale_result.get("fiftyTwoWeekHigh")
+        # Check for simulated data without company details
+        if stale_result.get("data_source") == "simulated" and not _has_company_details(stale_result):
+            raise HTTPException(404, f"Symbol not found: {symbol}")
         return stale_result
 
     raise HTTPException(404, f"No overview data for {symbol}: {last_error}")
