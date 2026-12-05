@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect, useRef } from "react";
 import { formatINR, formatChange } from "@/lib/formatters";
+import StockPriceChart from "./StockPriceChart";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
@@ -298,9 +299,17 @@ export default function StockDetail() {
               </div>
             </div>
 
+            {/* Price Chart */}
+            <div style={{ marginTop: 24 }}>
+              <h3 style={{ margin: "0 0 12px", fontSize: 12, fontWeight: 600, color: "#9ca3af", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                Price Chart
+              </h3>
+              <StockPriceChart symbol={overview.symbol} />
+            </div>
+
             {/* Placeholder for future sections */}
             <div style={{ marginTop: 24, padding: 16, background: "var(--color-surface-elevated)", border: "1px solid var(--color-surface-border)", borderRadius: 12, color: "#6b7280", fontSize: 13, textAlign: "center" }}>
-              Chart, key metrics, news & AI summary coming soon…
+              Key metrics, news & AI summary coming soon…
             </div>
           </div>
         )}
