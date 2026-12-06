@@ -1,12 +1,17 @@
 """
 app/routers/stock_router.py
 Stock overview endpoint — fundamentals from yfinance Ticker.info
-with symbol resolution, caching, and stale-while-revalidate.
+with symbol resolution, caching, stale-while-revalidate, and a published
+fundamentals snapshot as a fallback when Yahoo blocks the details call.
 Stock news endpoint — Google News RSS, 8 items, https links only, 15 minute cache.
 """
+import calendar
+import json
+import math
 import os
 import time
 import threading
+import urllib.request
 import feedparser
 from urllib.parse import quote_plus
 from fastapi import APIRouter, HTTPException
@@ -14,15 +19,19 @@ from app.services.data_fetcher import NSE_OVERRIDES, BSE_FALLBACKS, get_live_pri
 
 router = APIRouter(prefix="/api/stock", tags=["Stock"])
 
-# Cache for overview data: {symbol: {data..., "_ts": timestamp, "_has_details": bool}}
+# Cache for overview data:
+# {symbol: {data..., "_ts": timestamp, "_has_details": bool, "_source": str|None, "_as_of": str|None}}
 _overview_cache: dict = {}
 # Locks for stale-while-revalidate
 _overview_locks: dict = {}
 _overview_refresh_in_progress: set = set()
 _overview_locks_lock = threading.Lock()
 
-OVERVIEW_TTL = 1800  # 30 minutes
-OVERVIEW_TTL_NO_DETAILS = 60  # 60 seconds when details unavailable
+OVERVIEW_TTL = 1800  # 30 minutes (live company details)
+OVERVIEW_TTL_NO_DETAILS = 60  # 60 seconds when details are unavailable
+OVERVIEW_TTL_SNAPSHOT = 600  # 10 minutes when filled from the snapshot
+
+_INTERNAL_KEYS = ("_ts", "_has_details", "_source", "_as_of")
 
 # Fields to extract from yfinance info
 OVERVIEW_FIELDS = [
@@ -74,6 +83,7 @@ SNAPSHOT_FIELDS = [
     "currency",
     "exchange",
 ]
+_SNAPSHOT_TEXT_FIELDS = {"longName", "shortName", "sector", "industry", "currency", "exchange"}
 
 # News cache: {symbol: {items: [...], "_ts": timestamp}}
 _news_cache: dict = {}
@@ -88,8 +98,12 @@ GOOGLE_NEWS_RSS = "https://news.google.com/rss/search?q={query}&hl=en-IN&gl=IN&c
 # Fundamentals snapshot cache
 _fundamentals_snapshot: dict = {}
 _fundamentals_snapshot_ts: float = 0.0
+_fundamentals_snapshot_fail_ts: float = 0.0
 _fundamentals_snapshot_lock = threading.Lock()
+_fundamentals_fetch_lock = threading.Lock()
 FUNDAMENTALS_SNAPSHOT_TTL = 3600  # 1 hour
+FUNDAMENTALS_FAIL_BACKOFF = 300  # after a failed load, wait 5 minutes before trying again
+FUNDAMENTALS_MAX_BYTES = 5_000_000
 FUNDAMENTALS_SNAPSHOT_URL = os.getenv(
     "FUNDAMENTALS_URL",
     "https://raw.githubusercontent.com/Joyghoshin/DalalStreet/data/fundamentals.json"
@@ -121,6 +135,25 @@ def _get_overview_lock(symbol: str) -> threading.Lock:
         return _overview_locks[symbol]
 
 
+def _info_to_data(symbol: str, info: dict) -> dict:
+    """Pick the overview fields from a yfinance info dict. Missing or NaN becomes None, never 0."""
+    data = {"symbol": symbol}
+    for field in OVERVIEW_FIELDS:
+        val = info.get(field)
+        if val is None or (isinstance(val, float) and val != val):  # NaN check
+            data[field] = None
+        else:
+            data[field] = val
+    return data
+
+
+def _has_company_details(data: dict) -> bool:
+    """Check if company details (longName or shortName) are present and non-empty."""
+    long_name = data.get("longName")
+    short_name = data.get("shortName")
+    return bool(long_name and str(long_name).strip()) or bool(short_name and str(short_name).strip())
+
+
 def _fetch_overview_background(symbol: str, ticker_sym: str) -> None:
     """Background refresh for stale-while-revalidate"""
     lock = _get_overview_lock(symbol)
@@ -135,28 +168,17 @@ def _fetch_overview_background(symbol: str, ticker_sym: str) -> None:
         ticker = yf.Ticker(ticker_sym)
         info = ticker.info or {}
 
-        data = {"symbol": symbol}
-        for field in OVERVIEW_FIELDS:
-            val = info.get(field)
-            # Return null for missing/invalid, never 0
-            if val is None or (isinstance(val, float) and val != val):  # NaN check
-                data[field] = None
-            else:
-                data[field] = val
-
-        _overview_cache[symbol] = {**data, "_ts": time.time(), "_has_details": True}
+        data = _info_to_data(symbol, info)
+        # Only replace the cache when the refresh really returned company details,
+        # so a blocked response never overwrites good data with empty fields.
+        if _has_company_details(data):
+            _overview_cache[symbol] = {**data, "_ts": time.time(), "_has_details": True,
+                                       "_source": "live", "_as_of": None}
     except Exception as e:
         print(f"[overview bg] {ticker_sym}: {e}")
     finally:
         _overview_refresh_in_progress.discard(f"overview:{symbol}")
         lock.release()
-
-
-def _has_company_details(data: dict) -> bool:
-    """Check if company details (longName or shortName) are present and non-empty."""
-    long_name = data.get("longName")
-    short_name = data.get("shortName")
-    return bool(long_name and str(long_name).strip()) or bool(short_name and str(short_name).strip())
 
 
 def _is_known_symbol(symbol: str) -> bool:
@@ -211,63 +233,124 @@ def _fetch_fast_info_fields(ticker_sym: str) -> dict:
     return result
 
 
+def _mark_snapshot_failure() -> None:
+    global _fundamentals_snapshot_fail_ts
+    with _fundamentals_snapshot_lock:
+        _fundamentals_snapshot_fail_ts = time.time()
+
+
 def _load_fundamentals_snapshot() -> dict:
-    """Load fundamentals snapshot from URL, cached for 1 hour. Never raises."""
-    global _fundamentals_snapshot, _fundamentals_snapshot_ts
+    """Load the fundamentals snapshot from its URL. Cached for 1 hour. Never raises.
+    After a failed load it waits 5 minutes before trying again and keeps the last good snapshot."""
+    global _fundamentals_snapshot, _fundamentals_snapshot_ts, _fundamentals_snapshot_fail_ts
     now = time.time()
 
-    # Return cached if fresh
     with _fundamentals_snapshot_lock:
-        if _fundamentals_snapshot and (now - _fundamentals_snapshot_ts) < FUNDAMENTALS_SNAPSHOT_TTL:
-            return _fundamentals_snapshot
+        snap = _fundamentals_snapshot
+        if snap and (now - _fundamentals_snapshot_ts) < FUNDAMENTALS_SNAPSHOT_TTL:
+            return snap
+        if (now - _fundamentals_snapshot_fail_ts) < FUNDAMENTALS_FAIL_BACKOFF:
+            return snap
 
     # Only allow https URLs
     url = FUNDAMENTALS_SNAPSHOT_URL
     if not url.startswith("https://"):
         print(f"[fundamentals snapshot] Invalid URL (must be https): {url}")
+        _mark_snapshot_failure()
         return _fundamentals_snapshot or {}
 
-    # Fetch with timeout
+    # One fetch at a time: other requests wait for it (at most 6 seconds) and reuse its result
+    if not _fundamentals_fetch_lock.acquire(timeout=6):
+        return _fundamentals_snapshot or {}
     try:
-        import urllib.request
+        with _fundamentals_snapshot_lock:
+            if _fundamentals_snapshot and (time.time() - _fundamentals_snapshot_ts) < FUNDAMENTALS_SNAPSHOT_TTL:
+                return _fundamentals_snapshot  # another request just loaded it
+            if (time.time() - _fundamentals_snapshot_fail_ts) < FUNDAMENTALS_FAIL_BACKOFF:
+                return _fundamentals_snapshot  # another request just failed
         req = urllib.request.Request(url, headers={"User-Agent": "DalalStreet/1.0"})
         with urllib.request.urlopen(req, timeout=5) as resp:
-            data = resp.read().decode("utf-8")
-        import json
-        parsed = json.loads(data)
-        # Validate structure
-        if not isinstance(parsed, dict):
-            print("[fundamentals snapshot] Response is not a dict")
+            raw = resp.read(FUNDAMENTALS_MAX_BYTES)
+        parsed = json.loads(raw.decode("utf-8"))
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("symbols"), dict):
+            print("[fundamentals snapshot] Unexpected format")
+            _mark_snapshot_failure()
             return _fundamentals_snapshot or {}
-        symbols = parsed.get("symbols")
-        if not isinstance(symbols, dict):
-            print("[fundamentals snapshot] 'symbols' is not a dict")
-            return _fundamentals_snapshot or {}
-        # Update cache
         with _fundamentals_snapshot_lock:
             _fundamentals_snapshot = parsed
-            _fundamentals_snapshot_ts = now
-        print(f"[fundamentals snapshot] Loaded {len(symbols)} symbols")
+            _fundamentals_snapshot_ts = time.time()
+            _fundamentals_snapshot_fail_ts = 0.0
+        print(f"[fundamentals snapshot] Loaded {len(parsed['symbols'])} symbols")
         return parsed
     except Exception as e:
         print(f"[fundamentals snapshot] Failed to load: {e}")
+        _mark_snapshot_failure()
         return _fundamentals_snapshot or {}
+    finally:
+        _fundamentals_fetch_lock.release()
 
 
-def _get_snapshot_fundamentals(symbol: str) -> dict:
-    """Get fundamentals for a symbol from the snapshot."""
+def _clean_snapshot_value(field: str, val):
+    """Accept text for text fields and finite numbers for the rest. Anything else is dropped."""
+    if field in _SNAPSHOT_TEXT_FIELDS:
+        return val if isinstance(val, str) and val.strip() else None
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None
+    return val if math.isfinite(val) else None
+
+
+def _get_snapshot_fundamentals(symbol: str) -> tuple[dict, str | None]:
+    """Fundamentals for a symbol from the snapshot, plus the snapshot's generation time."""
     snapshot = _load_fundamentals_snapshot()
-    symbols = snapshot.get("symbols", {})
+    symbols = snapshot.get("symbols")
+    if not isinstance(symbols, dict):
+        return {}, None
     sym_data = symbols.get(symbol.upper())
     if not isinstance(sym_data, dict):
-        return {}
-    # Return only the fields we care about
+        return {}, None
     result = {}
     for field in SNAPSHOT_FIELDS:
-        val = sym_data.get(field)
-        if val is not None and not (isinstance(val, float) and val != val):
+        val = _clean_snapshot_value(field, sym_data.get(field))
+        if val is not None:
             result[field] = val
+    generated = snapshot.get("generated_utc")
+    return result, generated if isinstance(generated, str) else None
+
+
+def _add_live_fields(symbol: str, result: dict) -> None:
+    """Add price, change, change_pct, data_source and the range aliases to a result dict."""
+    try:
+        quote = get_live_price(symbol)
+        result["price"] = quote.get("price")
+        result["change"] = quote.get("change")
+        result["change_pct"] = quote.get("changePct")
+        result["data_source"] = quote.get("source", "yfinance")
+    except HTTPException:
+        raise
+    except Exception:
+        result["price"] = None
+        result["change"] = None
+        result["change_pct"] = None
+        result["data_source"] = None
+    result["day_low"] = result.get("regularMarketDayLow")
+    result["day_high"] = result.get("regularMarketDayHigh")
+    result["week52_low"] = result.get("fiftyTwoWeekLow")
+    result["week52_high"] = result.get("fiftyTwoWeekHigh")
+
+
+def _build_response(symbol: str, entry: dict) -> dict:
+    """Public response for a cache entry: the fields, live price fields and the details_* flags."""
+    result = {k: v for k, v in entry.items() if k not in _INTERNAL_KEYS}
+    _add_live_fields(symbol, result)
+    source = "live" if entry.get("_has_details") else entry.get("_source")
+    result["details_source"] = source
+    result["details_as_of"] = entry.get("_as_of") if source == "snapshot" else None
+    result["details_available"] = source is not None
     return result
+
+
+def _no_details_ttl(entry: dict) -> int:
+    return OVERVIEW_TTL_SNAPSHOT if entry.get("_source") == "snapshot" else OVERVIEW_TTL_NO_DETAILS
 
 
 @router.get("/{symbol}/overview")
@@ -276,159 +359,80 @@ def get_overview(symbol: str):
     now = time.time()
     cached = _overview_cache.get(symbol)
 
-    # Fresh cache hit with details
-    if cached and cached.get("_has_details") and (now - cached["_ts"]) < OVERVIEW_TTL:
-        result = {k: v for k, v in cached.items() if k not in ("_ts", "_has_details")}
-        # Add live price fields
-        try:
-            quote = get_live_price(symbol)
-            result["price"] = quote.get("price")
-            result["change"] = quote.get("change")
-            result["change_pct"] = quote.get("changePct")
-            result["data_source"] = quote.get("source", "yfinance")
-            result["day_low"] = result.get("regularMarketDayLow")
-            result["day_high"] = result.get("regularMarketDayHigh")
-            result["week52_low"] = result.get("fiftyTwoWeekLow")
-            result["week52_high"] = result.get("fiftyTwoWeekHigh")
-        except HTTPException:
-            raise
-        except Exception:
-            result["price"] = None
-            result["change"] = None
-            result["change_pct"] = None
-            result["data_source"] = None
-            result["day_low"] = result.get("regularMarketDayLow")
-            result["day_high"] = result.get("regularMarketDayHigh")
-            result["week52_low"] = result.get("fiftyTwoWeekLow")
-            result["week52_high"] = result.get("fiftyTwoWeekHigh")
-        result["details_available"] = True
-        return result
+    if cached:
+        age = now - cached["_ts"]
+        if cached.get("_has_details"):
+            # Stale live details: serve them and refresh in the background
+            if age >= OVERVIEW_TTL:
+                candidates = _candidates(symbol)
+                if candidates:
+                    threading.Thread(
+                        target=_fetch_overview_background,
+                        args=(symbol, candidates[0]),
+                        daemon=True
+                    ).start()
+            return _build_response(symbol, cached)
+        # Recent response without live details (empty or filled from the snapshot)
+        if age < _no_details_ttl(cached):
+            return _build_response(symbol, cached)
 
-    # Stale cache with details - return stale and trigger background refresh
-    if cached and cached.get("_has_details") and (now - cached["_ts"]) >= OVERVIEW_TTL:
-        stale_result = {k: v for k, v in cached.items() if k not in ("_ts", "_has_details")}
-        candidates = _candidates(symbol)
-        if candidates:
-            threading.Thread(
-                target=_fetch_overview_background,
-                args=(symbol, candidates[0]),
-                daemon=True
-            ).start()
-        # Add live price fields
-        try:
-            quote = get_live_price(symbol)
-            stale_result["price"] = quote.get("price")
-            stale_result["change"] = quote.get("change")
-            stale_result["change_pct"] = quote.get("changePct")
-            stale_result["data_source"] = quote.get("source", "yfinance")
-            stale_result["day_low"] = stale_result.get("regularMarketDayLow")
-            stale_result["day_high"] = stale_result.get("regularMarketDayHigh")
-            stale_result["week52_low"] = stale_result.get("fiftyTwoWeekLow")
-            stale_result["week52_high"] = stale_result.get("fiftyTwoWeekHigh")
-        except HTTPException:
-            raise
-        except Exception:
-            stale_result["price"] = None
-            stale_result["change"] = None
-            stale_result["change_pct"] = None
-            stale_result["data_source"] = None
-            stale_result["day_low"] = stale_result.get("regularMarketDayLow")
-            stale_result["day_high"] = stale_result.get("regularMarketDayHigh")
-            stale_result["week52_low"] = stale_result.get("fiftyTwoWeekLow")
-            stale_result["week52_high"] = stale_result.get("fiftyTwoWeekHigh")
-        stale_result["details_available"] = True
-        return stale_result
-
-    # No fresh cache with details - try to fetch company details
+    # No usable cache: try to fetch live company details
     candidates = _candidates(symbol)
-    details_data = None
-    details_fetched = False
 
     for ticker_sym in candidates:
         try:
             import yfinance as yf
             ticker = yf.Ticker(ticker_sym)
             info = ticker.info or {}
-
-            data = {"symbol": symbol}
-            for field in OVERVIEW_FIELDS:
-                val = info.get(field)
-                if val is None or (isinstance(val, float) and val != val):
-                    data[field] = None
-                else:
-                    data[field] = val
-
+            data = _info_to_data(symbol, info)
             if _has_company_details(data):
-                details_data = data
-                details_fetched = True
-                _overview_cache[symbol] = {**data, "_ts": time.time(), "_has_details": True}
-                break
+                entry = {**data, "_ts": time.time(), "_has_details": True, "_source": "live", "_as_of": None}
+                _overview_cache[symbol] = entry
+                return _build_response(symbol, entry)
         except Exception as e:
             print(f"[overview details] {ticker_sym}: {e}")
             continue
 
-    # If details not fetched, try fast_info for basic fields
-    if not details_fetched:
-        fast_info_data = {}
-        for ticker_sym in candidates:
-            try:
-                fast_info_data = _fetch_fast_info_fields(ticker_sym)
-                if fast_info_data:
-                    break
-            except Exception:
-                continue
+    # Live details unavailable: basic fields from fast_info
+    fast_info_data = {}
+    for ticker_sym in candidates:
+        try:
+            fast_info_data = _fetch_fast_info_fields(ticker_sym)
+            if fast_info_data:
+                break
+        except Exception:
+            continue
 
-        # Build minimal data with fast_info fields
-        data = {"symbol": symbol}
-        for field in OVERVIEW_FIELDS:
-            data[field] = None
-        # Override with fast_info data
-        for key, val in fast_info_data.items():
-            data[key] = val
+    data = {"symbol": symbol}
+    for field in OVERVIEW_FIELDS:
+        data[field] = None
+    for key, val in fast_info_data.items():
+        data[key] = val
 
-        # Cache without details for short TTL
-        _overview_cache[symbol] = {**data, "_ts": time.time(), "_has_details": False}
-        details_data = data
+    # ...and the fundamentals from the published snapshot (live values win)
+    snapshot_data, as_of = _get_snapshot_fundamentals(symbol)
+    filled = False
+    for field in SNAPSHOT_FIELDS:
+        if data.get(field) is None and field in snapshot_data:
+            data[field] = snapshot_data[field]
+            filled = True
 
-    # If live details unavailable, fill from snapshot
-    if not details_fetched:
-        snapshot_data = _get_snapshot_fundamentals(symbol)
-        # Only fill fields that are None in live data
-        for field in SNAPSHOT_FIELDS:
-            if details_data.get(field) is None and field in snapshot_data:
-                details_data[field] = snapshot_data[field]
+    entry = {
+        **data,
+        "_ts": time.time(),
+        "_has_details": False,
+        "_source": "snapshot" if filled else None,
+        "_as_of": as_of if filled else None,
+    }
+    result = _build_response(symbol, entry)
 
-    # Add live price fields
-    try:
-        quote = get_live_price(symbol)
-        details_data["price"] = quote.get("price")
-        details_data["change"] = quote.get("change")
-        details_data["change_pct"] = quote.get("changePct")
-        details_data["data_source"] = quote.get("source", "yfinance")
-        details_data["day_low"] = details_data.get("regularMarketDayLow")
-        details_data["day_high"] = details_data.get("regularMarketDayHigh")
-        details_data["week52_low"] = details_data.get("fiftyTwoWeekLow")
-        details_data["week52_high"] = details_data.get("fiftyTwoWeekHigh")
-    except HTTPException:
-        raise
-    except Exception:
-        details_data["price"] = None
-        details_data["change"] = None
-        details_data["change_pct"] = None
-        details_data["data_source"] = None
-        details_data["day_low"] = details_data.get("regularMarketDayLow")
-        details_data["day_high"] = details_data.get("regularMarketDayHigh")
-        details_data["week52_low"] = details_data.get("fiftyTwoWeekLow")
-        details_data["week52_high"] = details_data.get("fiftyTwoWeekHigh")
-
-    details_data["details_available"] = details_fetched
-
-    # 404 logic: only when symbol unknown, details unavailable, and data_source is simulated
-    if not _is_known_symbol(symbol) and not details_fetched and details_data.get("data_source") == "simulated":
+    # 404 only for an unknown symbol with no details at all and a simulated price
+    if not _is_known_symbol(symbol) and not result["details_available"] and result.get("data_source") == "simulated":
         _overview_cache.pop(symbol, None)
         raise HTTPException(404, f"Symbol not found: {symbol}")
 
-    return details_data
+    _overview_cache[symbol] = entry
+    return result
 
 
 def _get_news_lock(symbol: str) -> threading.Lock:
@@ -436,6 +440,36 @@ def _get_news_lock(symbol: str) -> threading.Lock:
         if symbol not in _news_locks:
             _news_locks[symbol] = threading.Lock()
         return _news_locks[symbol]
+
+
+def _fetch_news_items(symbol: str) -> list[dict]:
+    """Fetch Google News RSS for a symbol: https links only, newest first, at most NEWS_MAX_ITEMS."""
+    query = quote_plus(f"{symbol} stock India when:7d")
+    url = GOOGLE_NEWS_RSS.format(query=query)
+    feed = feedparser.parse(url)
+
+    rows = []
+    for entry in feed.entries:
+        link = entry.get("link", "")
+        if not isinstance(link, str) or not link.startswith("https://"):
+            continue
+        # Sort by the parsed publish time, not by the date text
+        try:
+            parsed = entry.get("published_parsed")
+            ts = calendar.timegm(parsed) if parsed else 0
+        except Exception:
+            ts = 0
+        source = entry.get("source")
+        source_title = source.get("title", "") if isinstance(source, dict) else ""
+        rows.append((ts, {
+            "title": entry.get("title", ""),
+            "link": link,
+            "published": entry.get("published", ""),
+            "source": source_title,
+        }))
+
+    rows.sort(key=lambda r: r[0], reverse=True)
+    return [item for _, item in rows[:NEWS_MAX_ITEMS]]
 
 
 def _fetch_news_background(symbol: str) -> None:
@@ -448,25 +482,7 @@ def _fetch_news_background(symbol: str) -> None:
             return
         _news_refresh_in_progress.add(f"news:{symbol}")
 
-        query = quote_plus(f"{symbol} stock India when:7d")
-        url = GOOGLE_NEWS_RSS.format(query=query)
-        feed = feedparser.parse(url)
-
-        items = []
-        for entry in feed.entries:
-            link = entry.get("link", "")
-            if link.startswith("https://"):
-                items.append({
-                    "title": entry.get("title", ""),
-                    "link": link,
-                    "published": entry.get("published", ""),
-                    "source": entry.get("source", {}).get("title", "") if entry.get("source") else ""
-                })
-
-        # Sort by published date, newest first
-        items.sort(key=lambda x: x.get("published", ""), reverse=True)
-        items = items[:NEWS_MAX_ITEMS]
-
+        items = _fetch_news_items(symbol)
         # Only cache if we got items
         if items:
             _news_cache[symbol] = {"items": items, "_ts": time.time()}
@@ -499,30 +515,11 @@ def get_news(symbol: str):
 
     # No cache - fetch synchronously
     try:
-        query = quote_plus(f"{symbol} stock India when:7d")
-        url = GOOGLE_NEWS_RSS.format(query=query)
-        feed = feedparser.parse(url)
-
-        items = []
-        for entry in feed.entries:
-            link = entry.get("link", "")
-            if link.startswith("https://"):
-                items.append({
-                    "title": entry.get("title", ""),
-                    "link": link,
-                    "published": entry.get("published", ""),
-                    "source": entry.get("source", {}).get("title", "") if entry.get("source") else ""
-                })
-
-        # Sort by published date, newest first
-        items.sort(key=lambda x: x.get("published", ""), reverse=True)
-        items = items[:NEWS_MAX_ITEMS]
-
+        items = _fetch_news_items(symbol)
         # Only cache if we got items
         if items:
             _news_cache[symbol] = {"items": items, "_ts": time.time()}
         return {"items": items}
-
     except Exception as e:
         print(f"[news] {symbol}: {e}")
         # Return empty list on failure
