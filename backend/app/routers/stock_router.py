@@ -4,6 +4,7 @@ Stock overview endpoint — fundamentals from yfinance Ticker.info
 with symbol resolution, caching, and stale-while-revalidate.
 Stock news endpoint — Google News RSS, 8 items, https links only, 15 minute cache.
 """
+import os
 import time
 import threading
 import feedparser
@@ -50,6 +51,29 @@ OVERVIEW_FIELDS = [
     "quoteType",
 ]
 
+# Snapshot fields that can be filled from the published fundamentals snapshot
+SNAPSHOT_FIELDS = [
+    "longName",
+    "shortName",
+    "sector",
+    "industry",
+    "marketCap",
+    "trailingPE",
+    "forwardPE",
+    "priceToBook",
+    "trailingEps",
+    "forwardEps",
+    "returnOnEquity",
+    "debtToEquity",
+    "dividendYield",
+    "profitMargins",
+    "operatingMargins",
+    "bookValue",
+    "fiftyTwoWeekLow",
+    "fiftyTwoWeekHigh",
+    "currency",
+    "exchange",
+]
 
 # News cache: {symbol: {items: [...], "_ts": timestamp}}
 _news_cache: dict = {}
@@ -60,6 +84,16 @@ _news_locks_lock = threading.Lock()
 NEWS_TTL = 900  # 15 minutes
 NEWS_MAX_ITEMS = 8
 GOOGLE_NEWS_RSS = "https://news.google.com/rss/search?q={query}&hl=en-IN&gl=IN&ceid=IN:en"
+
+# Fundamentals snapshot cache
+_fundamentals_snapshot: dict = {}
+_fundamentals_snapshot_ts: float = 0.0
+_fundamentals_snapshot_lock = threading.Lock()
+FUNDAMENTALS_SNAPSHOT_TTL = 3600  # 1 hour
+FUNDAMENTALS_SNAPSHOT_URL = os.getenv(
+    "FUNDAMENTALS_URL",
+    "https://raw.githubusercontent.com/Joyghoshin/DalalStreet/data/fundamentals.json"
+)
 
 
 def _candidates(symbol: str) -> list[str]:
@@ -174,6 +208,65 @@ def _fetch_fast_info_fields(ticker_sym: str) -> dict:
             pass
     except Exception:
         pass
+    return result
+
+
+def _load_fundamentals_snapshot() -> dict:
+    """Load fundamentals snapshot from URL, cached for 1 hour. Never raises."""
+    global _fundamentals_snapshot, _fundamentals_snapshot_ts
+    now = time.time()
+
+    # Return cached if fresh
+    with _fundamentals_snapshot_lock:
+        if _fundamentals_snapshot and (now - _fundamentals_snapshot_ts) < FUNDAMENTALS_SNAPSHOT_TTL:
+            return _fundamentals_snapshot
+
+    # Only allow https URLs
+    url = FUNDAMENTALS_SNAPSHOT_URL
+    if not url.startswith("https://"):
+        print(f"[fundamentals snapshot] Invalid URL (must be https): {url}")
+        return _fundamentals_snapshot or {}
+
+    # Fetch with timeout
+    try:
+        import urllib.request
+        req = urllib.request.Request(url, headers={"User-Agent": "DalalStreet/1.0"})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            data = resp.read().decode("utf-8")
+        import json
+        parsed = json.loads(data)
+        # Validate structure
+        if not isinstance(parsed, dict):
+            print("[fundamentals snapshot] Response is not a dict")
+            return _fundamentals_snapshot or {}
+        symbols = parsed.get("symbols")
+        if not isinstance(symbols, dict):
+            print("[fundamentals snapshot] 'symbols' is not a dict")
+            return _fundamentals_snapshot or {}
+        # Update cache
+        with _fundamentals_snapshot_lock:
+            _fundamentals_snapshot = parsed
+            _fundamentals_snapshot_ts = now
+        print(f"[fundamentals snapshot] Loaded {len(symbols)} symbols")
+        return parsed
+    except Exception as e:
+        print(f"[fundamentals snapshot] Failed to load: {e}")
+        return _fundamentals_snapshot or {}
+
+
+def _get_snapshot_fundamentals(symbol: str) -> dict:
+    """Get fundamentals for a symbol from the snapshot."""
+    snapshot = _load_fundamentals_snapshot()
+    symbols = snapshot.get("symbols", {})
+    sym_data = symbols.get(symbol.upper())
+    if not isinstance(sym_data, dict):
+        return {}
+    # Return only the fields we care about
+    result = {}
+    for field in SNAPSHOT_FIELDS:
+        val = sym_data.get(field)
+        if val is not None and not (isinstance(val, float) and val != val):
+            result[field] = val
     return result
 
 
@@ -296,6 +389,14 @@ def get_overview(symbol: str):
         # Cache without details for short TTL
         _overview_cache[symbol] = {**data, "_ts": time.time(), "_has_details": False}
         details_data = data
+
+    # If live details unavailable, fill from snapshot
+    if not details_fetched:
+        snapshot_data = _get_snapshot_fundamentals(symbol)
+        # Only fill fields that are None in live data
+        for field in SNAPSHOT_FIELDS:
+            if details_data.get(field) is None and field in snapshot_data:
+                details_data[field] = snapshot_data[field]
 
     # Add live price fields
     try:
