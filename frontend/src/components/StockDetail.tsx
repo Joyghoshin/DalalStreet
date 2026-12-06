@@ -3,6 +3,8 @@ import { useState, useEffect, useRef } from "react";
 import { formatINR, formatChange } from "@/lib/formatters";
 import StockPriceChart from "./StockPriceChart";
 import StockKeyMetrics from "./StockKeyMetrics";
+import StockNews from "./StockNews";
+import StockAiSummary from "./StockAiSummary";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
@@ -325,9 +327,14 @@ export default function StockDetail() {
               <StockKeyMetrics overview={overview} />
             </div>
 
-            {/* Placeholder for future sections */}
-            <div style={{ marginTop: 24, padding: 16, background: "var(--color-surface-elevated)", border: "1px solid var(--color-surface-border)", borderRadius: 12, color: "#6b7280", fontSize: 13, textAlign: "center" }}>
-              News & AI summary coming soon…
+            {/* News Panel */}
+            <div style={{ marginTop: 24 }}>
+              <StockNews symbol={overview.symbol} />
+            </div>
+
+            {/* AI Summary */}
+            <div style={{ marginTop: 24 }}>
+              <StockAiSummary symbol={overview.symbol} />
             </div>
           </div>
         )}
