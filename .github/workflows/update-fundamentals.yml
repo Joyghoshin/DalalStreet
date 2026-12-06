@@ -18,8 +18,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -31,19 +29,33 @@ jobs:
           python -m pip install --upgrade pip
           pip install yfinance==1.5.2
 
-      - name: Run fundamentals update
-        id: update
+      - name: Download the previous snapshot (optional)
         run: |
-          python scripts/update_fundamentals.py --out fundamentals.json
+          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/fundamentals.json" -o /tmp/previous.json || echo "No previous snapshot yet"
 
-      - name: Commit and push if changed
+      - name: Run fundamentals update
+        run: |
+          ARGS="--out /tmp/fundamentals.json"
+          if [ -s /tmp/previous.json ] && python scripts/update_fundamentals.py --help | grep -q -- "--previous"; then
+            ARGS="$ARGS --previous /tmp/previous.json"
+          fi
+          python scripts/update_fundamentals.py $ARGS
+
+      - name: Check the snapshot
+        run: |
+          if [ ! -s /tmp/fundamentals.json ]; then
+            echo "The script did not produce /tmp/fundamentals.json"
+            exit 1
+          fi
+          python -c "import json; d=json.load(open('/tmp/fundamentals.json')); print('symbols:', len(d.get('symbols', {})), 'failed:', len(d.get('failed', [])))"
+
+      - name: Publish to the data branch
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          if ! git diff --quiet fundamentals.json; then
-            git add fundamentals.json
-            git commit -m "chore: update fundamentals snapshot [skip ci]"
-            git push
-          else
-            echo "No changes to fundamentals.json"
-          fi
+          git checkout --orphan data-new
+          git rm -rf . --quiet
+          cp /tmp/fundamentals.json fundamentals.json
+          git add fundamentals.json
+          git commit -m "Update fundamentals snapshot"
+          git push --force origin data-new:data
