@@ -4,7 +4,7 @@ import { useState, useRef } from "react";
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 interface AnalyseResponse {
-  analysis: string;
+  reply: string;
 }
 
 export default function StockAiSummary({ symbol }: { symbol: string }) {
@@ -37,7 +37,7 @@ export default function StockAiSummary({ symbol }: { symbol: string }) {
 
       const data: AnalyseResponse = await res.json();
       if (!signal.aborted) {
-        setSummary(data.analysis);
+        setSummary(data.reply);
       }
     } catch (e) {
       if (!signal.aborted) {
