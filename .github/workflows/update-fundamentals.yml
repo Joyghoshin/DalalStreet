@@ -41,6 +41,12 @@ jobs:
           fi
           python scripts/update_fundamentals.py $ARGS
 
+      - name: Build the metric history (mini-charts)
+        continue-on-error: true
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/metric_history.json" -o /tmp/previous_history.json || echo "No previous history yet"
+          python scripts/update_metric_history.py --symbols-from /tmp/fundamentals.json --out /tmp/metric_history.json
+
       - name: Check the snapshot
         run: |
           if [ ! -s /tmp/fundamentals.json ]; then
@@ -57,5 +63,13 @@ jobs:
           git rm -rf . --quiet
           cp /tmp/fundamentals.json fundamentals.json
           git add fundamentals.json
+          # Keep the newest history; if today's build failed, keep yesterday's rather than losing it.
+          if [ -s /tmp/metric_history.json ]; then
+            cp /tmp/metric_history.json metric_history.json
+            git add metric_history.json
+          elif [ -s /tmp/previous_history.json ] && python -c "import json; json.load(open('/tmp/previous_history.json'))"; then
+            cp /tmp/previous_history.json metric_history.json
+            git add metric_history.json
+          fi
           git commit -m "Update fundamentals snapshot"
           git push --force origin data-new:data
