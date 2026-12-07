@@ -5,6 +5,7 @@ import StockPriceChart from "./StockPriceChart";
 import StockKeyMetrics from "./StockKeyMetrics";
 import StockNews from "./StockNews";
 import StockAiSummary from "./StockAiSummary";
+import StockSparkline from "./StockSparkline";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
@@ -36,12 +37,37 @@ interface StockOverview {
   debtToEquity?: number;
 }
 
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(false);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const media = window.matchMedia(query);
+    if (media.matches !== matches) setMatches(media.matches);
+    const listener = (e: MediaQueryListEvent) => setMatches(e.matches);
+    media.addEventListener("change", listener);
+    return () => media.removeEventListener("change", listener);
+  }, [matches, query]);
+  return matches;
+}
+
+function getCapClass(marketCap?: number): string | null {
+  if (marketCap === undefined || marketCap === null) return null;
+  // Approximate thresholds in rupees (1 crore = 1e7)
+  // LARGE CAP: >= 1,00,000 crore (1e12)
+  // MID CAP: 30,000 - 1,00,000 crore (3e11 - 1e12)
+  // SMALL CAP: < 30,000 crore
+  if (marketCap >= 1e12) return "LARGE CAP";
+  if (marketCap >= 3e11) return "MID CAP";
+  return "SMALL CAP";
+}
+
 export default function StockDetail() {
   const [symbol, setSymbol] = useState("");
   const [overview, setOverview] = useState<StockOverview | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const isNarrow = useMediaQuery("(max-width: 899px)");
 
   const fetchOverview = async (sym: string) => {
     const s = sym.toUpperCase().trim();
@@ -77,6 +103,7 @@ export default function StockDetail() {
   };
 
   const exchangeDisplay = overview?.exchange === "NSI" ? "NSE" : overview?.exchange;
+  const capClass = overview ? getCapClass(overview.marketCap) : null;
 
   const renderRangeBar = (
     label: string,
@@ -227,70 +254,68 @@ export default function StockDetail() {
         )}
 
         {overview && (
-          <div style={{ maxWidth: 800 }}>
+          <div style={{ maxWidth: 1200, margin: "0 auto" }}>
             {/* Header with company info */}
             <div style={{ marginBottom: 24 }}>
-              <div style={{ display: "flex", alignItems: "baseline", gap: 12, flexWrap: "wrap", marginBottom: 8 }}>
-                <h2 style={{ margin: 0, fontSize: 24, fontWeight: 700, color: "#fff" }}>
-                  {overview.company_name}
-                </h2>
-                <span style={{
-                  fontSize: 14,
-                  fontWeight: 600,
-                  color: "var(--color-accent)",
-                  fontFamily: "monospace",
-                  background: "var(--color-surface-elevated)",
-                  padding: "4px 10px",
-                  borderRadius: 6,
-                  border: "1px solid var(--color-surface-border)",
-                }}>
-                  {overview.symbol}
-                </span>
-                <span style={{
-                  fontSize: 11,
-                  color: "#6b7280",
-                  background: "var(--color-surface-elevated)",
-                  padding: "4px 10px",
-                  borderRadius: 6,
-                  border: "1px solid var(--color-surface-border)",
-                  fontFamily: "monospace",
-                }}>
-                  {exchangeDisplay}
-                </span>
-                {overview.sector && (
+              <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 16, flexWrap: "wrap", marginBottom: 16 }}>
+                <div style={{ minWidth: 0 }}>
+                  <h2 style={{ margin: "0 0 4px", fontSize: 28, fontWeight: 700, color: "#fff", lineHeight: 1.2 }}>
+                    {overview.company_name}
+                  </h2>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 13, color: "#9ca3af", fontFamily: "monospace" }}>
+                    <span>{exchangeDisplay}</span>
+                    <span style={{ color: "#374151" }}>·</span>
+                    <span>{overview.symbol}</span>
+                    {overview.sector && (
+                      <>
+                        <span style={{ color: "#374151" }}>·</span>
+                        <span>{overview.sector}</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+                {capClass && (
                   <span style={{
                     fontSize: 11,
-                    color: "#9ca3af",
-                    background: "var(--color-surface-elevated)",
+                    fontWeight: 700,
+                    fontFamily: "monospace",
+                    color: "#fff",
+                    background: "var(--color-accent)",
                     padding: "4px 10px",
                     borderRadius: 6,
-                    border: "1px solid var(--color-surface-border)",
+                    whiteSpace: "nowrap",
+                    flexShrink: 0,
                   }}>
-                    {overview.sector}
+                    {capClass}
                   </span>
                 )}
               </div>
 
-              {/* Price and change */}
-              <div style={{ display: "flex", alignItems: "baseline", gap: 16, flexWrap: "wrap", marginBottom: 16 }}>
-                <div style={{ fontSize: 36, fontWeight: 700, fontFamily: "monospace", color: "#fff" }}>
-                  {formatINR(overview.price)}
+              {/* Price and change + sparkline */}
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 24, flexWrap: "wrap" }}>
+                <div style={{ display: "flex", alignItems: "baseline", gap: 16, flexWrap: "wrap" }}>
+                  <div style={{ fontSize: 56, fontWeight: 700, fontFamily: "monospace", color: "#fff", lineHeight: 1 }}>
+                    {formatINR(overview.price)}
+                  </div>
+                  <div style={{
+                    fontSize: 20,
+                    fontWeight: 600,
+                    fontFamily: "monospace",
+                    color: overview.change >= 0 ? "var(--color-profit)" : "var(--color-loss)",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                  }}>
+                    {formatChange(overview.change, overview.change_pct)}
+                  </div>
                 </div>
-                <div style={{
-                  fontSize: 18,
-                  fontWeight: 600,
-                  fontFamily: "monospace",
-                  color: overview.change >= 0 ? "var(--color-profit)" : "var(--color-loss)",
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                }}>
-                  {formatChange(overview.change, overview.change_pct)}
+                <div style={{ flexShrink: 0 }}>
+                  <StockSparkline symbol={overview.symbol} />
                 </div>
               </div>
 
               {/* Data source badge */}
-              <div style={{ fontSize: 11, color: "#6b7280", fontFamily: "monospace" }}>
+              <div style={{ marginTop: 12, fontSize: 11, color: "#6b7280", fontFamily: "monospace" }}>
                 Data source: <span style={{ color: "#9ca3af" }}>{overview.data_source}</span>
                 {overview.timestamp && (
                   <> · Updated <span style={{ color: "#9ca3af" }}>{new Date(overview.timestamp).toLocaleString()}</span></>
@@ -298,43 +323,65 @@ export default function StockDetail() {
               </div>
             </div>
 
-            {/* Range bars */}
+            {/* Main column + Right column */}
             <div style={{
-              background: "var(--color-surface-elevated)",
-              border: "1px solid var(--color-surface-border)",
-              borderRadius: 12,
-              padding: 20,
+              display: "grid",
+              gridTemplateColumns: isNarrow ? "1fr" : "minmax(0, 72%) minmax(0, 28%)",
+              gap: 24,
+              alignItems: "start",
             }}>
-              <h3 style={{ margin: "0 0 16px", fontSize: 12, fontWeight: 600, color: "#9ca3af", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                Price Ranges
-              </h3>
-              <div style={{ display: "grid", gap: 16 }}>
-                {renderRangeBar("Day Range", overview.day_low, overview.day_high, overview.price)}
-                {renderRangeBar("52-Week Range", overview.week52_low, overview.week52_high, overview.price)}
+              {/* Main column */}
+              <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
+                {/* Range bars */}
+                <div style={{
+                  background: "var(--color-surface-elevated)",
+                  border: "1px solid var(--color-surface-border)",
+                  borderRadius: 12,
+                  padding: 20,
+                }}>
+                  <h3 style={{ margin: "0 0 16px", fontSize: 12, fontWeight: 600, color: "#9ca3af", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                    Price Ranges
+                  </h3>
+                  <div style={{ display: "grid", gap: 16 }}>
+                    {renderRangeBar("Day Range", overview.day_low, overview.day_high, overview.price)}
+                    {renderRangeBar("52-Week Range", overview.week52_low, overview.week52_high, overview.price)}
+                  </div>
+                </div>
+
+                {/* Price Chart */}
+                <div>
+                  <h3 style={{ margin: "0 0 12px", fontSize: 12, fontWeight: 600, color: "#9ca3af", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                    Price Chart
+                  </h3>
+                  <StockPriceChart symbol={overview.symbol} />
+                </div>
+
+                {/* Key Metrics */}
+                <div>
+                  <StockKeyMetrics overview={overview} />
+                </div>
               </div>
-            </div>
 
-            {/* Price Chart */}
-            <div style={{ marginTop: 24 }}>
-              <h3 style={{ margin: "0 0 12px", fontSize: 12, fontWeight: 600, color: "#9ca3af", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                Price Chart
-              </h3>
-              <StockPriceChart symbol={overview.symbol} />
-            </div>
+              {/* Right column (sticky) */}
+              <div style={{
+                position: "sticky",
+                top: 16,
+                maxHeight: "calc(100vh - 40px)",
+                overflowY: "auto",
+                display: "flex",
+                flexDirection: "column",
+                gap: 24,
+              }}>
+                {/* News Panel */}
+                <div>
+                  <StockNews symbol={overview.symbol} />
+                </div>
 
-            {/* Key Metrics */}
-            <div style={{ marginTop: 24 }}>
-              <StockKeyMetrics overview={overview} />
-            </div>
-
-            {/* News Panel */}
-            <div style={{ marginTop: 24 }}>
-              <StockNews symbol={overview.symbol} />
-            </div>
-
-            {/* AI Summary */}
-            <div style={{ marginTop: 24 }}>
-              <StockAiSummary symbol={overview.symbol} />
+                {/* AI Summary */}
+                <div>
+                  <StockAiSummary symbol={overview.symbol} />
+                </div>
+              </div>
             </div>
           </div>
         )}
