@@ -524,3 +524,114 @@ def get_news(symbol: str):
         print(f"[news] {symbol}: {e}")
         # Return empty list on failure
         return {"items": []}
+
+
+# ---------------------------------------------------------------------------
+# Metric history (mini-charts on the key metric tiles)
+# Published daily next to fundamentals.json as metric_history.json on the data branch.
+# ---------------------------------------------------------------------------
+_history_snapshot: dict = {}
+_history_snapshot_ts: float = 0.0
+_history_snapshot_fail_ts: float = 0.0
+_history_lock = threading.Lock()
+_history_fetch_lock = threading.Lock()
+HISTORY_SNAPSHOT_TTL = 3600  # 1 hour
+HISTORY_FAIL_BACKOFF = 300  # 5 minutes after a failed load
+HISTORY_MAX_BYTES = 5_000_000
+HISTORY_MIN_POINTS = 2
+HISTORY_MAX_POINTS = 12
+HISTORY_SNAPSHOT_URL = os.getenv(
+    "METRIC_HISTORY_URL",
+    "https://raw.githubusercontent.com/Joyghoshin/DalalStreet/data/metric_history.json"
+)
+
+
+def _mark_history_failure() -> None:
+    global _history_snapshot_fail_ts
+    with _history_lock:
+        _history_snapshot_fail_ts = time.time()
+
+
+def _load_history_snapshot() -> dict:
+    """The published metric history file, cached for an hour. Returns {} when unavailable."""
+    global _history_snapshot, _history_snapshot_ts, _history_snapshot_fail_ts
+    now = time.time()
+    with _history_lock:
+        snap = _history_snapshot
+        if snap and (now - _history_snapshot_ts) < HISTORY_SNAPSHOT_TTL:
+            return snap
+        if (now - _history_snapshot_fail_ts) < HISTORY_FAIL_BACKOFF:
+            return snap
+
+    url = HISTORY_SNAPSHOT_URL
+    if not url.startswith("https://"):
+        print(f"[metric history] Invalid URL (must be https): {url}")
+        _mark_history_failure()
+        return _history_snapshot or {}
+
+    if not _history_fetch_lock.acquire(timeout=6):
+        return _history_snapshot or {}
+    try:
+        with _history_lock:
+            if _history_snapshot and (time.time() - _history_snapshot_ts) < HISTORY_SNAPSHOT_TTL:
+                return _history_snapshot
+            if (time.time() - _history_snapshot_fail_ts) < HISTORY_FAIL_BACKOFF:
+                return _history_snapshot
+        req = urllib.request.Request(url, headers={"User-Agent": "DalalStreet/1.0"})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            raw = resp.read(HISTORY_MAX_BYTES)
+        parsed = json.loads(raw.decode("utf-8"))
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("symbols"), dict):
+            print("[metric history] Unexpected format")
+            _mark_history_failure()
+            return _history_snapshot or {}
+        with _history_lock:
+            _history_snapshot = parsed
+            _history_snapshot_ts = time.time()
+            _history_snapshot_fail_ts = 0.0
+        print(f"[metric history] Loaded {len(parsed['symbols'])} symbols")
+        return parsed
+    except Exception as e:
+        print(f"[metric history] Failed to load: {e}")
+        _mark_history_failure()
+        return _history_snapshot or {}
+    finally:
+        _history_fetch_lock.release()
+
+
+def _clean_history_series(values) -> list | None:
+    """A list of 2 to 12 finite numbers, oldest first. Anything else is dropped."""
+    if not isinstance(values, list):
+        return None
+    clean = [
+        v for v in values
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    ]
+    if len(clean) != len(values):
+        return None  # a gap would distort the trend, so drop the whole series
+    if not (HISTORY_MIN_POINTS <= len(clean) <= HISTORY_MAX_POINTS):
+        return None
+    return clean
+
+
+@router.get("/{symbol}/metric-history")
+def get_metric_history(symbol: str):
+    """Short trend series per metric for one symbol. Empty history when none is published."""
+    sym = symbol.upper().strip()
+    snapshot = _load_history_snapshot()
+    symbols = snapshot.get("symbols") if isinstance(snapshot, dict) else None
+    entry = symbols.get(sym) if isinstance(symbols, dict) else None
+    history: dict = {}
+    if isinstance(entry, dict):
+        for key, values in entry.items():
+            if not isinstance(key, str) or len(key) > 40:
+                continue
+            series = _clean_history_series(values)
+            if series is not None:
+                history[key] = series
+    generated = snapshot.get("generated_utc") if isinstance(snapshot, dict) else None
+    return {
+        "symbol": sym,
+        "as_of": generated if isinstance(generated, str) and history else None,
+        "history": history,
+    }
