@@ -10,7 +10,8 @@ Output:
     {"generated_utc": "...", "count": N, "failed": ["SYM", ...],
      "symbols": {"RELIANCE": {"trailingEps": [..], "bookValue": [..], ...}}}
 
-Every series has at least 3 finite points. A metric that cannot be computed for a symbol is
+Every series has at least 3 finite points. Each symbol may also carry "_extras": the latest
+value of extra metrics (EV/EBITDA, current ratio, cash flows, holdings ...) for the View all list. A metric that cannot be computed for a symbol is
 left out, never filled with a guess. Units match what the overview API sends:
 margins and ROE are fractions, debtToEquity is a percent, dividendYield is a percent.
 """
@@ -94,27 +95,40 @@ def compute_history(income, balance, close, dividends) -> dict:
     debt = _row(balance, ["Total Debt"])
     shares = _row(balance, ["Ordinary Shares Number", "Share Issued"])
 
-    dates = sorted(set(revenue) | set(eps) | set(equity) | set(net_income))
+    dates = sorted(set(revenue) | set(eps) | set(equity) | set(net_income) | set(shares))
     dates = dates[-MAX_POINTS:]
 
     def series(fn):
+        """Newest unbroken run of values (oldest first). Older gaps are cut off, never filled."""
         values = []
         for d in dates:
             try:
                 v = fn(d)
-            except (ZeroDivisionError, KeyError, ValueError):
-                return None
-            if v is None or not _finite(v):
-                return None
-            values.append(round(float(v), 6))
-        return values if len(values) >= MIN_POINTS else None
+            except (ZeroDivisionError, KeyError, ValueError, TypeError):
+                v = None
+            values.append(round(float(v), 6) if v is not None and _finite(v) else None)
+        tail = []
+        for v in reversed(values):
+            if v is None:
+                break
+            tail.append(v)
+        tail.reverse()
+        return tail if len(tail) >= MIN_POINTS else None
+
+    def eps_for(d):
+        if d in eps:
+            return eps[d]
+        if d in net_income and d in shares and shares[d]:
+            return net_income[d] / shares[d]  # reported EPS missing: derive it
+        return None
 
     book = lambda d: equity[d] / shares[d] if shares[d] else None
     price = lambda d: _close_on_or_before(close, _naive(d))
 
     def pe(d):
         p = price(d)
-        return p / eps[d] if p is not None and eps[d] > 0 else None
+        e = eps_for(d)
+        return p / e if p is not None and e is not None and e > 0 else None
 
     def pb(d):
         p, b = price(d), book(d)
@@ -127,7 +141,7 @@ def compute_history(income, balance, close, dividends) -> dict:
         return _dividends_in_year(dividends, _naive(d)) / p * 100
 
     candidates = {
-        "trailingEps": lambda d: eps[d],
+        "trailingEps": eps_for,
         "totalRevenue": lambda d: revenue[d],
         "profitMargins": lambda d: net_income[d] / revenue[d],
         "operatingMargins": lambda d: op_income[d] / revenue[d],
@@ -146,23 +160,69 @@ def compute_history(income, balance, close, dividends) -> dict:
     return out
 
 
+# Latest values (not trends) for the "View all" metrics list. Yahoo units are kept:
+# ratios as numbers, margins / growth / holdings as fractions, money in rupees.
+EXTRA_INFO_FIELDS = [
+    "enterpriseValue", "enterpriseToEbitda", "enterpriseToRevenue", "priceToSalesTrailing12Months",
+    "trailingPegRatio", "returnOnAssets", "ebitdaMargins", "grossMargins", "revenueGrowth",
+    "earningsGrowth", "currentRatio", "quickRatio", "payoutRatio", "beta", "sharesOutstanding",
+    "totalRevenue", "ebitda", "totalDebt", "totalCash", "operatingCashflow", "freeCashflow",
+    "heldPercentInsiders", "heldPercentInstitutions", "fiftyTwoWeekChange",
+]
+
+
+def _num(v):
+    return float(v) if _finite(v) else None
+
+
+def build_extras(info) -> dict:
+    """Picks the extra metrics from Ticker.info and derives a few ratios. Missing stays missing."""
+    if not isinstance(info, dict):
+        return {}
+    out = {}
+    for key in EXTRA_INFO_FIELDS:
+        v = _num(info.get(key))
+        if v is not None:
+            out[key] = round(v, 6)
+    ebitda, debt, cash = _num(info.get("ebitda")), _num(info.get("totalDebt")), _num(info.get("totalCash"))
+    cap, ocf, fcf = _num(info.get("marketCap")), _num(info.get("operatingCashflow")), _num(info.get("freeCashflow"))
+    shares = _num(info.get("sharesOutstanding"))
+    if ebitda and ebitda > 0 and debt is not None and cash is not None:
+        out["netDebtToEbitda"] = round((debt - cash) / ebitda, 6)
+    if cap and ocf and ocf > 0:
+        out["priceToCashFlow"] = round(cap / ocf, 6)
+    if cap and fcf and fcf > 0:
+        out["priceToFreeCashFlow"] = round(cap / fcf, 6)
+    if ocf is not None and shares and shares > 0:
+        out["cashFlowPerShare"] = round(ocf / shares, 6)
+    return out
+
+
 def fetch_symbol(yf, symbol: str) -> dict:
-    """Try the NSE ticker first, then BSE. Returns {} when nothing usable was found."""
+    """Try the NSE ticker first, then BSE.
+
+    Returns {metric: [series]} plus "_extras": {metric: latest value} when found, or {}.
+    """
     for suffix in (".NS", ".BO"):
         t = yf.Ticker(f"{symbol}{suffix}")
+        result = {}
         try:
             income = t.income_stmt
-            if income is None or income.empty:
-                continue
-            balance = t.balance_sheet
-            hist = t.history(period="6y", auto_adjust=False)
-            close = hist["Close"] if hist is not None and not hist.empty else None
-            dividends = t.dividends
-            result = compute_history(income, balance, close, dividends)
-            if result:
-                return result
+            if income is not None and not income.empty:
+                balance = t.balance_sheet
+                hist = t.history(period="6y", auto_adjust=False)
+                close = hist["Close"] if hist is not None and not hist.empty else None
+                result = compute_history(income, balance, close, t.dividends)
         except Exception as e:  # one bad ticker must not stop the run
-            print(f"  {symbol}{suffix}: {e}", file=sys.stderr)
+            print(f"  {symbol}{suffix} statements: {e}", file=sys.stderr)
+        try:
+            extras = build_extras(t.info)
+            if extras:
+                result["_extras"] = extras
+        except Exception as e:
+            print(f"  {symbol}{suffix} info: {e}", file=sys.stderr)
+        if result:
+            return result
     return {}
 
 
@@ -194,7 +254,8 @@ def main(argv=None, yf_module=None) -> int:
             result[sym] = hist
         else:
             failed.append(sym)
-        print(f"[{i}/{len(symbols)}] {sym}: {len(hist)} metrics")
+        print(f"[{i}/{len(symbols)}] {sym}: {len([k for k in hist if k != '_extras'])} trends, "
+              f"{len(hist.get('_extras', {}))} extras")
         time.sleep(args.sleep)
 
     if not result:

@@ -540,6 +540,14 @@ HISTORY_FAIL_BACKOFF = 300  # 5 minutes after a failed load
 HISTORY_MAX_BYTES = 5_000_000
 HISTORY_MIN_POINTS = 2
 HISTORY_MAX_POINTS = 12
+HISTORY_EXTRA_FIELDS = {
+    "enterpriseValue", "enterpriseToEbitda", "enterpriseToRevenue", "priceToSalesTrailing12Months",
+    "trailingPegRatio", "returnOnAssets", "ebitdaMargins", "grossMargins", "revenueGrowth",
+    "earningsGrowth", "currentRatio", "quickRatio", "payoutRatio", "beta", "sharesOutstanding",
+    "totalRevenue", "ebitda", "totalDebt", "totalCash", "operatingCashflow", "freeCashflow",
+    "heldPercentInsiders", "heldPercentInstitutions", "fiftyTwoWeekChange",
+    "netDebtToEbitda", "priceToCashFlow", "priceToFreeCashFlow", "cashFlowPerShare",
+}
 HISTORY_SNAPSHOT_URL = os.getenv(
     "METRIC_HISTORY_URL",
     "https://raw.githubusercontent.com/Joyghoshin/DalalStreet/data/metric_history.json"
@@ -616,15 +624,23 @@ def _clean_history_series(values) -> list | None:
 
 @router.get("/{symbol}/metric-history")
 def get_metric_history(symbol: str):
-    """Short trend series per metric for one symbol. Empty history when none is published."""
+    """Trend series per metric plus the latest extra metrics for one symbol. Empty when none is published."""
     sym = symbol.upper().strip()
     snapshot = _load_history_snapshot()
     symbols = snapshot.get("symbols") if isinstance(snapshot, dict) else None
     entry = symbols.get(sym) if isinstance(symbols, dict) else None
     history: dict = {}
+    extras: dict = {}
     if isinstance(entry, dict):
         for key, values in entry.items():
             if not isinstance(key, str) or len(key) > 40:
+                continue
+            if key == "_extras":
+                if isinstance(values, dict):
+                    for ek, ev in values.items():
+                        if ek in HISTORY_EXTRA_FIELDS and isinstance(ev, (int, float)) \
+                                and not isinstance(ev, bool) and math.isfinite(ev):
+                            extras[ek] = ev
                 continue
             series = _clean_history_series(values)
             if series is not None:
@@ -632,6 +648,7 @@ def get_metric_history(symbol: str):
     generated = snapshot.get("generated_utc") if isinstance(snapshot, dict) else None
     return {
         "symbol": sym,
-        "as_of": generated if isinstance(generated, str) and history else None,
+        "as_of": generated if isinstance(generated, str) and (history or extras) else None,
         "history": history,
+        "extras": extras,
     }
