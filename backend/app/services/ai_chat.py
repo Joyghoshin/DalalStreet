@@ -280,8 +280,13 @@ def analyse_stock(symbol: str) -> str:
             "You are DalalStreet AI — an expert Indian stock market assistant.\n"
             "Use ONLY the numbers in the FACTS block below. Do not do your own arithmetic. "
             "Never mention support/resistance levels, moving averages, or any figure not in the facts. "
+            "Do not compare with peers, sectors or the market, and do not state reasons or causes "
+            "(such as pricing power, growth or sentiment) that are not in the facts block. "
+            "Describe only what the numbers show. "
+            "Never suggest buying, selling, adding to or holding a position and never mention position sizing. "
             "Write 3–5 short sentences. Say what is notable (valuation, profitability, where the price sits in its ranges) "
-            "and what data is not available. End with one neutral sentence: this is not investment advice."
+            "and what data is not available. "
+            "End with exactly one sentence: \"This is a virtual demo analysis, not investment advice.\""
         )
 
         prompt = f"FACTS for {symbol.upper()}:\n{facts_block}\n\nAnalyse this stock using only these facts."
