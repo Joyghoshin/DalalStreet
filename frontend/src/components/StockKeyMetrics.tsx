@@ -217,6 +217,7 @@ function SectionHeading({ children }: { children: string }) {
 export default function StockKeyMetrics({ overview }: { overview: KeyMetricsInput }): React.JSX.Element {
   const [showAll, setShowAll] = useState(false);
   const [priceSeries, setPriceSeries] = useState<{ symbol: string; values: number[] } | null>(null);
+  const [fetchedHistory, setFetchedHistory] = useState<{ symbol: string; history: Record<string, number[]> } | null>(null);
 
   // Market cap moves with the share price, so its tile trend uses the last year of daily closes.
   const sym = overview.symbol;
@@ -242,8 +243,29 @@ export default function StockKeyMetrics({ overview }: { overview: KeyMetricsInpu
     };
   }, [sym]);
 
+  // Yearly trends for the other tiles (published daily with the fundamentals snapshot).
+  useEffect(() => {
+    if (!sym) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`${API}/api/stock/${encodeURIComponent(sym)}/metric-history`);
+        if (!res.ok) return;
+        const data = await res.json();
+        const h = data && typeof data === "object" ? data.history : null;
+        if (!cancelled && h && typeof h === "object") setFetchedHistory({ symbol: sym, history: h });
+      } catch {
+        /* tiles without a trend simply stay plain */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [sym]);
+
   const seriesFor = (key: keyof KeyMetricsInput): number[] | null => {
-    const fromHistory = overview.history?.[key as string];
+    const fromApi = fetchedHistory && fetchedHistory.symbol === sym ? fetchedHistory.history[key as string] : undefined;
+    const fromHistory = overview.history?.[key as string] ?? fromApi;
     if (Array.isArray(fromHistory)) {
       const clean = fromHistory.filter(isNum);
       if (clean.length > 1) return clean;
@@ -326,7 +348,7 @@ export default function StockKeyMetrics({ overview }: { overview: KeyMetricsInpu
 
       {TILE_KEYS.some((k) => seriesFor(k)) && (
       <div style={{ marginTop: 10, fontSize: 12, color: "#6b7280" }}>
-        Mini-charts show the recent trend: green is rising, red is falling. Market cap follows the last year of prices.
+        Mini-charts show the last few fiscal years (market cap: the last year of prices). Green is rising, red is falling.
       </div>
       )}
 
