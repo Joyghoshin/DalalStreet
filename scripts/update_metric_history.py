@@ -10,7 +10,7 @@ Output:
     {"generated_utc": "...", "count": N, "failed": ["SYM", ...],
      "symbols": {"RELIANCE": {"trailingEps": [..], "bookValue": [..], ...}}}
 
-Every series has at least 3 finite points. Each symbol may also carry "_factors" (five 1-10 scores with 12 monthly values) and "_extras": the latest
+Every series has at least 3 finite points. Each symbol may also carry "_factors" (five 1-10 scores with 12 monthly values), "_valuation" (month-end P/E, P/B and P/S for up to 60 months) and "_extras": the latest
 value of extra metrics (EV/EBITDA, current ratio, cash flows, holdings ...) for the View all list. A metric that cannot be computed for a symbol is
 left out, never filled with a guess. Units match what the overview API sends:
 margins and ROE are fractions, debtToEquity is a percent, dividendYield is a percent.
@@ -85,7 +85,27 @@ def _dividends_in_year(dividends, end):
     return float(dividends.values[mask].sum())
 
 
-def compute_history(income, balance, close, dividends) -> dict:
+# Some companies (Infosys, HCL Tech ...) report in dollars while the share price is in rupees.
+# Anything that divides a price by a statement figure, or shows a statement amount as rupees, would
+# then be wrong, so those figures are left out for such a company. Ratios of two statement figures
+# (margins, ROE, debt to equity) do not depend on the currency and are kept.
+MIXED_CURRENCY_SERIES = {"trailingEps", "bookValue", "trailingPE", "priceToBook", "totalRevenue"}
+MIXED_CURRENCY_EXTRAS = {
+    "totalRevenue", "ebitda", "totalDebt", "totalCash", "operatingCashflow", "freeCashflow",
+    "cashFlowPerShare", "priceToCashFlow", "priceToFreeCashFlow", "enterpriseToEbitda",
+    "enterpriseToRevenue", "priceToSalesTrailing12Months",
+}
+
+
+def currency_mismatch(info) -> bool:
+    """True when the statements are in a different currency from the share price."""
+    if not isinstance(info, dict):
+        return False
+    fin, cur = info.get("financialCurrency"), info.get("currency")
+    return isinstance(fin, str) and isinstance(cur, str) and fin.strip().upper() != cur.strip().upper()
+
+
+def compute_history(income, balance, close, dividends, mixed_currency=False) -> dict:
     """Pure function: yfinance annual statements and prices in, metric series out."""
     revenue = _row(income, ["Total Revenue", "Operating Revenue"])
     net_income = _row(income, ["Net Income", "Net Income Common Stockholders"])
@@ -154,6 +174,8 @@ def compute_history(income, balance, close, dividends) -> dict:
     }
     out = {}
     for key, fn in candidates.items():
+        if mixed_currency and key in MIXED_CURRENCY_SERIES:
+            continue
         s = series(fn)
         if s is not None:
             out[key] = s
@@ -175,7 +197,7 @@ def _num(v):
     return float(v) if _finite(v) else None
 
 
-def build_extras(info) -> dict:
+def build_extras(info, mixed_currency=False) -> dict:
     """Picks the extra metrics from Ticker.info and derives a few ratios. Missing stays missing."""
     if not isinstance(info, dict):
         return {}
@@ -195,6 +217,9 @@ def build_extras(info) -> dict:
         out["priceToFreeCashFlow"] = round(cap / fcf, 6)
     if ocf is not None and shares and shares > 0:
         out["cashFlowPerShare"] = round(ocf / shares, 6)
+    if mixed_currency:
+        for key in MIXED_CURRENCY_EXTRAS:
+            out.pop(key, None)
     return out
 
 
@@ -235,7 +260,7 @@ def _price_series(close):
     return px
 
 
-def compute_monthly_inputs(income, balance, close):
+def compute_monthly_inputs(income, balance, close, mixed_currency=False):
     """Raw inputs for the last 12 month-ends.
 
     Returns {"labels": ["2026-01", ...], "rows": [{...}, ...]} oldest first, or None when there
@@ -260,6 +285,8 @@ def compute_monthly_inputs(income, balance, close):
         if e is None and d in net_income and shares.get(d):
             e = net_income[d] / shares[d]
         book = equity[d] / shares[d] if d in equity and shares.get(d) else None
+        if mixed_currency:
+            book = None  # a rupee price over a dollar book value says nothing
         roe = net_income[d] / equity[d] if d in net_income and equity.get(d, 0) > 0 else None
         margin = net_income[d] / revenue[d] if d in net_income and revenue.get(d, 0) > 0 else None
         prev = fy_dates[i - 1] if i > 0 else None
@@ -284,7 +311,7 @@ def compute_monthly_inputs(income, balance, close):
         row = {
             "momentum": (price / past - 1) if price and past else None,
             "calm": -vol if vol is not None and math.isfinite(vol) else None,
-            "earnings_yield": f["eps"] / price if price and f.get("eps") is not None else None,
+            "earnings_yield": f["eps"] / price if price and f.get("eps") is not None and not mixed_currency else None,
             "book_yield": f["book"] / price if price and f.get("book") is not None else None,
             "roe": f.get("roe"),
             "margin": f.get("margin"),
@@ -349,6 +376,111 @@ def compute_factors(monthly: dict):
     return factors, reference, len(usable)
 
 
+# ---------------------------------------------------------------------------------------------
+# Valuation history (P/E, P/B, P/S at each month-end) and sector medians
+#
+# Month-end price divided by the latest annual figure that had been public for 90 days at that
+# time. About 3-4 years come out of the annual statements Yahoo gives. Months with no usable
+# report, or with a loss-making year (P/E), are left empty. Nothing is filled in.
+# ---------------------------------------------------------------------------------------------
+VALUATION_MONTHS = 60
+MIN_VALUATION_POINTS = 12
+MAX_MULTIPLE = 1000.0  # a P/E of 5000 on a tiny profit is noise, not a valuation
+MIN_SECTOR_MEMBERS = 3
+
+
+def _multiple(numerator, denominator):
+    if numerator is None or denominator is None or denominator <= 0:
+        return None
+    v = numerator / denominator
+    return round(v, 4) if _finite(v) and 0 < v <= MAX_MULTIPLE else None
+
+
+def compute_valuation_history(income, balance, close):
+    """{"months": ["2023-02", ...], "pe": [...], "pb": [...], "ps": [...]} oldest first, or None.
+
+    A series with fewer than 12 real values is left out. Empty months inside a series are None.
+    """
+    px = _price_series(close)
+    if px is None or len(px) < 300:
+        return None
+    last = px.index[-1]
+    last_period = last.to_period("M")
+
+    revenue = _row(income, ["Total Revenue", "Operating Revenue"])
+    eps = _row(income, ["Diluted EPS", "Basic EPS"])
+    net_income = _row(income, ["Net Income", "Net Income Common Stockholders"])
+    equity = _row(balance, ["Stockholders Equity", "Common Stock Equity", "Total Equity Gross Minority Interest"])
+    shares = _row(balance, ["Ordinary Shares Number", "Share Issued"])
+
+    fy_dates = sorted(set(revenue) | set(eps) | set(net_income) | set(equity))
+    per_year = {}
+    for d in fy_dates:
+        sh = shares.get(d)
+        e = eps.get(d)
+        if e is None and d in net_income and sh:
+            e = net_income[d] / sh
+        per_year[d] = {
+            "eps": e,
+            "book": equity[d] / sh if d in equity and sh else None,
+            "sps": revenue[d] / sh if d in revenue and sh else None,  # sales per share
+        }
+
+    months, pe, pb, ps = [], [], [], []
+    for k in range(VALUATION_MONTHS - 1, -1, -1):
+        p = last_period - k
+        end = min(p.end_time.normalize(), last)
+        price = _close_on_or_before(px, end)
+        usable = [d for d in fy_dates if _naive(d) + pd.Timedelta(days=REPORT_LAG_DAYS) <= end]
+        f = per_year[usable[-1]] if usable else {}
+        row = (_multiple(price, f.get("eps")), _multiple(price, f.get("book")), _multiple(price, f.get("sps")))
+        if not months and not any(v is not None for v in row):
+            continue  # leading months before the first usable report are skipped
+        months.append(str(p))
+        pe.append(row[0])
+        pb.append(row[1])
+        ps.append(row[2])
+
+    out = {"months": months}
+    for key, vals in (("pe", pe), ("pb", pb), ("ps", ps)):
+        if sum(1 for v in vals if v is not None) >= MIN_VALUATION_POINTS:
+            out[key] = vals
+    return out if len(out) > 1 else None
+
+
+def _median(values):
+    vals = sorted(v for v in values if _finite(v) and 0 < v <= MAX_MULTIPLE)
+    if not vals:
+        return None, 0
+    mid = len(vals) // 2
+    m = vals[mid] if len(vals) % 2 else (vals[mid - 1] + vals[mid]) / 2
+    return round(m, 4), len(vals)
+
+
+def compute_sector_medians(members: dict) -> dict:
+    """members: {symbol: {"sector": str, "pe": x, "pb": x, "ps": x, "evs": x}} (latest values).
+
+    Returns {sector: {"n": members, "pe": median, ...}}. A median needs at least 3 stocks with a
+    value; a sector with none is left out. The stock itself is part of its sector.
+    """
+    by_sector: dict = {}
+    for info in members.values():
+        sector = info.get("sector")
+        if isinstance(sector, str) and sector.strip():
+            by_sector.setdefault(sector.strip(), []).append(info)
+    out = {}
+    for sector, infos in by_sector.items():
+        entry = {}
+        for key in ("pe", "pb", "ps", "evs"):
+            m, n = _median([i.get(key) for i in infos])
+            if m is not None and n >= MIN_SECTOR_MEMBERS:
+                entry[key] = m
+        if entry:
+            entry["n"] = len(infos)
+            out[sector] = entry
+    return out
+
+
 def fetch_symbol(yf, symbol: str) -> dict:
     """Try the NSE ticker first, then BSE.
 
@@ -357,36 +489,53 @@ def fetch_symbol(yf, symbol: str) -> dict:
     for suffix in (".NS", ".BO"):
         t = yf.Ticker(f"{symbol}{suffix}")
         result = {}
+        info = None
+        try:
+            info = t.info
+        except Exception as e:
+            print(f"  {symbol}{suffix} info: {e}", file=sys.stderr)
+        mixed = currency_mismatch(info)
+        if mixed:
+            print(f"  {symbol}{suffix}: statements in {info.get('financialCurrency')}, price in {info.get('currency')}; "
+                  f"price-based figures skipped")
         try:
             income = t.income_stmt
             if income is not None and not income.empty:
                 balance = t.balance_sheet
                 hist = t.history(period="6y", auto_adjust=False)
                 close = hist["Close"] if hist is not None and not hist.empty else None
-                result = compute_history(income, balance, close, t.dividends)
-                monthly = compute_monthly_inputs(income, balance, close)
+                result = compute_history(income, balance, close, t.dividends, mixed_currency=mixed)
+                monthly = compute_monthly_inputs(income, balance, close, mixed_currency=mixed)
                 if monthly:
                     result["_monthly"] = monthly
+                valuation = None if mixed else compute_valuation_history(income, balance, close)
+                if valuation:
+                    result["_valuation"] = valuation
         except Exception as e:  # one bad ticker must not stop the run
             print(f"  {symbol}{suffix} statements: {e}", file=sys.stderr)
         try:
-            extras = build_extras(t.info)
+            extras = build_extras(info, mixed_currency=mixed)
             if extras:
                 result["_extras"] = extras
         except Exception as e:
-            print(f"  {symbol}{suffix} info: {e}", file=sys.stderr)
+            print(f"  {symbol}{suffix} extras: {e}", file=sys.stderr)
         if any(k != "_monthly" for k in result):
             return result
     return {}
 
 
-def load_symbols(path: str) -> list:
+def load_snapshot(path: str) -> dict:
+    """The fundamentals snapshot's {symbol: {...}} mapping."""
     with open(path, "r", encoding="utf-8") as f:
         data = json.load(f)
     syms = data.get("symbols")
     if not isinstance(syms, dict) or not syms:
         raise SystemExit(f"No symbols found in {path}")
-    return sorted(syms.keys())
+    return syms
+
+
+def load_symbols(path: str) -> list:
+    return sorted(load_snapshot(path).keys())
 
 
 def main(argv=None, yf_module=None) -> int:
@@ -400,7 +549,8 @@ def main(argv=None, yf_module=None) -> int:
     if yf is None:
         import yfinance as yf  # noqa: WPS433
 
-    symbols = load_symbols(args.symbols_from)
+    snapshot = load_snapshot(args.symbols_from)
+    symbols = sorted(snapshot.keys())
     result, failed, monthly = {}, [], {}
     for i, sym in enumerate(symbols, 1):
         hist = fetch_symbol(yf, sym)
@@ -423,12 +573,31 @@ def main(argv=None, yf_module=None) -> int:
             result[sym]["_factors"] = f
     print(f"Factors: {len(factors)} symbols scored against {universe} tracked stocks")
 
+    members = {}
+    for sym, entry in result.items():
+        info = snapshot.get(sym) if isinstance(snapshot.get(sym), dict) else {}
+        extras = entry.get("_extras", {})
+        sector = info.get("sector")
+        if isinstance(sector, str) and sector.strip():
+            entry["_sector"] = sector.strip()
+        members[sym] = {
+            "sector": sector,
+            "pe": info.get("trailingPE"),
+            "pb": info.get("priceToBook"),
+            "ps": extras.get("priceToSalesTrailing12Months"),
+            "evs": extras.get("enterpriseToRevenue"),
+        }
+    sector_medians = compute_sector_medians(members)
+    with_val = sum(1 for e in result.values() if "_valuation" in e)
+    print(f"Valuation: {with_val} symbols with history, {len(sector_medians)} sectors with medians")
+
     payload = {
         "generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "count": len(result),
         "failed": failed,
         "factor_months": factor_months,
         "factor_universe": universe,
+        "sector_medians": sector_medians,
         "symbols": result,
     }
     tmp = args.out + ".tmp"

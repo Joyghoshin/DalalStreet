@@ -1,0 +1,426 @@
+"use client";
+import { useState, useEffect, useRef } from "react";
+import { formatINR, formatChange } from "@/lib/formatters";
+import StockPriceChart from "./StockPriceChart";
+import StockKeyMetrics from "./StockKeyMetrics";
+import StockNews from "./StockNews";
+import StockAiSummary from "./StockAiSummary";
+import StockSparkline from "./StockSparkline";
+import StockTicker from "./StockTicker";
+import StockFaqs from "./StockFaqs";
+import StockFactors from "./StockFactors";
+import StockValuation from "./StockValuation";
+
+const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+
+const SANS = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
+
+interface StockOverview {
+  symbol: string;
+  company_name: string;
+  exchange: string;
+  sector: string;
+  price: number;
+  change: number;
+  change_pct: number;
+  day_low: number;
+  day_high: number;
+  week52_low: number;
+  week52_high: number;
+  data_source: string;
+  timestamp: string;
+  details_available?: boolean;
+  details_source?: string | null;
+  details_as_of?: string | null;
+  marketCap?: number;
+  trailingPE?: number;
+  forwardPE?: number;
+  priceToBook?: number;
+  trailingEps?: number;
+  forwardEps?: number;
+  bookValue?: number;
+  returnOnEquity?: number;
+  profitMargins?: number;
+  operatingMargins?: number;
+  dividendYield?: number;
+  debtToEquity?: number;
+}
+
+function isNum(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v);
+}
+
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(false);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const media = window.matchMedia(query);
+    setMatches(media.matches);
+    const listener = (e: MediaQueryListEvent) => setMatches(e.matches);
+    media.addEventListener("change", listener);
+    return () => media.removeEventListener("change", listener);
+  }, [query]);
+  return matches;
+}
+
+function getCapClass(marketCap?: number): string | null {
+  if (!isNum(marketCap)) return null;
+  // 1 crore = 1e7. Large >= 1,00,000 Cr; Mid >= 30,000 Cr; otherwise Small.
+  if (marketCap >= 1e12) return "LARGE CAP";
+  if (marketCap >= 3e11) return "MID CAP";
+  return "SMALL CAP";
+}
+
+const money = (n: number) =>
+  `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+function RangeBlock({
+  label,
+  low,
+  high,
+  current,
+}: {
+  label: string;
+  low: number | undefined;
+  high: number | undefined;
+  current: number | undefined;
+}) {
+  const valid = isNum(low) && isNum(high) && isNum(current) && high > low;
+  const pct = valid ? Math.max(0, Math.min(100, ((current - low) / (high - low)) * 100)) : 50;
+
+  return (
+    <div style={{ flex: 1, minWidth: 0 }}>
+      <div style={{ fontSize: 13, fontWeight: 600, color: "#9ca3af", marginBottom: 10 }}>{label}</div>
+      <div style={{ position: "relative", paddingTop: 2 }}>
+        <div
+          style={{
+            height: 6,
+            borderRadius: 3,
+            background: valid
+              ? "linear-gradient(90deg, #ef4444 0%, #f59e0b 50%, #22c55e 100%)"
+              : "var(--color-surface-border)",
+            opacity: valid ? 0.95 : 1,
+          }}
+        />
+        {valid && (
+          <div
+            aria-hidden
+            style={{
+              position: "absolute",
+              left: `${pct}%`,
+              top: 10,
+              width: 0,
+              height: 0,
+              transform: "translateX(-50%)",
+              borderLeft: "6px solid transparent",
+              borderRight: "6px solid transparent",
+              borderBottom: "8px solid #e5e7eb",
+            }}
+          />
+        )}
+      </div>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginTop: 14 }}>
+        <div>
+          <div style={{ fontSize: 11, color: "#6b7280", marginBottom: 2 }}>Low</div>
+          <div style={{ fontSize: 14, fontWeight: 600, color: "#e5e7eb", fontVariantNumeric: "tabular-nums" }}>
+            {isNum(low) ? money(low) : "—"}
+          </div>
+        </div>
+        <div style={{ textAlign: "right" }}>
+          <div style={{ fontSize: 11, color: "#6b7280", marginBottom: 2 }}>High</div>
+          <div style={{ fontSize: 14, fontWeight: 600, color: "#e5e7eb", fontVariantNumeric: "tabular-nums" }}>
+            {isNum(high) ? money(high) : "—"}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function StockDetail() {
+  const [symbol, setSymbol] = useState("");
+  const [overview, setOverview] = useState<StockOverview | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const isNarrow = useMediaQuery("(max-width: 899px)");
+
+  const fetchOverview = async (sym: string) => {
+    const s = sym.toUpperCase().trim();
+    if (!s) return;
+    setLoading(true);
+    setError(null);
+    setOverview(null);
+    try {
+      const res = await fetch(`${API}/api/stock/${s}/overview`);
+      if (!res.ok) {
+        if (res.status === 404) throw new Error("Symbol not found");
+        throw new Error(`Request failed (${res.status})`);
+      }
+      const data = await res.json();
+      setOverview(data);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to load");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    fetchOverview(symbol);
+  };
+
+  const exchangeDisplay = overview?.exchange === "NSI" ? "NSE" : overview?.exchange;
+  const capClass = overview ? getCapClass(overview.marketCap) : null;
+  const up = overview ? (isNum(overview.change) ? overview.change >= 0 : true) : true;
+  const changeColor = up ? "var(--color-profit)" : "var(--color-loss)";
+
+  const asOf =
+    overview?.details_as_of && !Number.isNaN(new Date(overview.details_as_of).getTime())
+      ? new Date(overview.details_as_of).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
+      : null;
+
+  return (
+    <div
+      style={{
+        fontFamily: SANS,
+        background: "var(--color-surface-card)",
+        border: "1px solid var(--color-surface-border)",
+        borderRadius: 16,
+        overflow: "hidden",
+        display: "flex",
+        flexDirection: "column",
+        height: "100%",
+        minHeight: 520,
+      }}
+    >
+      {/* Search header */}
+      <div
+        style={{
+          padding: 16,
+          borderBottom: "1px solid var(--color-surface-border)",
+          background: "var(--color-surface-elevated)",
+        }}
+      >
+        <form onSubmit={handleSubmit} style={{ display: "flex", gap: 8, maxWidth: 420 }}>
+          <input
+            ref={inputRef}
+            type="text"
+            value={symbol}
+            onChange={(e) => setSymbol(e.target.value.toUpperCase())}
+            placeholder="Search NSE symbol (e.g. RELIANCE, TCS, INFY)"
+            style={{
+              flex: 1,
+              minWidth: 0,
+              padding: "10px 14px",
+              fontSize: 14,
+              fontFamily: SANS,
+              background: "var(--color-surface)",
+              border: "1px solid var(--color-surface-border)",
+              borderRadius: 8,
+              color: "#fff",
+              outline: "none",
+            }}
+            autoFocus
+          />
+          <button
+            type="submit"
+            disabled={loading || !symbol.trim()}
+            style={{
+              padding: "10px 20px",
+              borderRadius: 8,
+              border: "none",
+              cursor: loading || !symbol.trim() ? "not-allowed" : "pointer",
+              fontSize: 14,
+              fontWeight: 600,
+              fontFamily: SANS,
+              background: loading || !symbol.trim() ? "#374151" : "var(--color-accent)",
+              color: "#fff",
+            }}
+          >
+            {loading ? "Loading…" : "Load"}
+          </button>
+        </form>
+      </div>
+
+      <StockTicker
+        onSelect={(sym) => {
+          setSymbol(sym);
+          fetchOverview(sym);
+        }}
+      />
+
+      {/* Content */}
+      <div style={{ flex: 1, padding: isNarrow ? 16 : 28, overflow: "auto" }}>
+        {error && (
+          <div
+            style={{
+              padding: 24,
+              textAlign: "center",
+              color: "#f87171",
+              background: "#7f1d1d20",
+              border: "1px solid #7f1d1d",
+              borderRadius: 12,
+            }}
+          >
+            {error}
+          </div>
+        )}
+
+        {loading && !overview && !error && (
+          <div style={{ padding: 48, textAlign: "center", color: "#9ca3af", fontSize: 14 }}>Fetching overview…</div>
+        )}
+
+        {overview && (
+          <div style={{ maxWidth: 1240, margin: "0 auto" }}>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: isNarrow ? "minmax(0, 1fr)" : "minmax(0, 1fr) 340px",
+                gap: isNarrow ? 24 : 32,
+                alignItems: "start",
+              }}
+            >
+              {/* LEFT: identity, price, AI summary, ranges, chart, metrics */}
+              <div style={{ minWidth: 0 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+                  <h2
+                    style={{
+                      margin: 0,
+                      fontSize: isNarrow ? 26 : 34,
+                      fontWeight: 700,
+                      color: "#fff",
+                      lineHeight: 1.15,
+                      letterSpacing: "-0.01em",
+                    }}
+                  >
+                    {overview.company_name || overview.symbol}
+                  </h2>
+                  {capClass && (
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 700,
+                        letterSpacing: "0.04em",
+                        color: "#c7d2fe",
+                        background: "color-mix(in srgb, var(--color-accent) 22%, transparent)",
+                        border: "1px solid color-mix(in srgb, var(--color-accent) 45%, transparent)",
+                        padding: "3px 9px",
+                        borderRadius: 999,
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {capClass}
+                    </span>
+                  )}
+                </div>
+
+                <div style={{ marginTop: 6, fontSize: 14, color: "#8b95a5" }}>
+                  {[exchangeDisplay, overview.symbol, overview.sector].filter(Boolean).join(", ")}
+                </div>
+
+                {/* Price + ranges on the left, AI summary on the right, same height */}
+                <div
+                  style={{
+                    marginTop: 20,
+                    display: "grid",
+                    gridTemplateColumns: isNarrow ? "minmax(0, 1fr)" : "minmax(0, 1fr) minmax(0, 1fr)",
+                    gap: isNarrow ? 24 : 28,
+                    alignItems: "stretch",
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ display: "flex", alignItems: "flex-end", gap: 20, flexWrap: "wrap" }}>
+                      <div>
+                        <div
+                          style={{
+                            fontSize: isNarrow ? 40 : 48,
+                            fontWeight: 700,
+                            color: "#fff",
+                            lineHeight: 1,
+                            letterSpacing: "-0.02em",
+                            fontVariantNumeric: "tabular-nums",
+                          }}
+                        >
+                          {isNum(overview.price) ? formatINR(overview.price) : "—"}
+                        </div>
+                        <div
+                          style={{
+                            marginTop: 10,
+                            fontSize: 16,
+                            fontWeight: 600,
+                            color: changeColor,
+                            fontVariantNumeric: "tabular-nums",
+                          }}
+                        >
+                          {isNum(overview.change) && isNum(overview.change_pct)
+                            ? formatChange(overview.change, overview.change_pct)
+                            : ""}
+                        </div>
+                      </div>
+                      <div style={{ paddingBottom: 2 }}>
+                        <StockSparkline symbol={overview.symbol} />
+                      </div>
+                    </div>
+
+                    <div style={{ marginTop: 26, display: "flex", gap: 24 }}>
+                      <RangeBlock label="Day" low={overview.day_low} high={overview.day_high} current={overview.price} />
+                      <RangeBlock label="52W" low={overview.week52_low} high={overview.week52_high} current={overview.price} />
+                    </div>
+                  </div>
+
+                  <div style={{ minWidth: 0 }}>
+                    <StockAiSummary symbol={overview.symbol} />
+                  </div>
+                </div>
+
+                {/* Price chart heading */}
+                <div style={{ display: "flex", alignItems: "center", gap: 16, margin: "32px 0 16px" }}>
+                  <h3 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: "#fff", whiteSpace: "nowrap" }}>Price chart</h3>
+                  <div style={{ flex: 1, height: 1, background: "var(--color-surface-border)" }} />
+                </div>
+
+                <div style={{ display: "flex", flexDirection: "column", gap: 28 }}>
+                  <StockPriceChart symbol={overview.symbol} />
+                  <StockKeyMetrics overview={overview} />
+                  <StockFaqs overview={overview} />
+                  <StockFactors symbol={overview.symbol} />
+                  <StockValuation overview={overview} />
+                </div>
+
+                {/* Data note */}
+                <div style={{ marginTop: 28, fontSize: 12, color: "#6b7280", lineHeight: 1.6 }}>
+                  Price data: {overview.data_source}
+                  {overview.timestamp && !Number.isNaN(new Date(overview.timestamp).getTime()) && (
+                    <> · updated {new Date(overview.timestamp).toLocaleString("en-IN")}</>
+                  )}
+                  {overview.details_source === "snapshot" && asOf && <> · fundamentals as of {asOf}</>}
+                  {overview.details_available === false && <> · fundamentals temporarily unavailable</>}
+                </div>
+              </div>
+
+              {/* RIGHT: news, starting at the top next to the header */}
+              <div
+                style={{
+                  position: isNarrow ? "static" : "sticky",
+                  top: 16,
+                  maxHeight: isNarrow ? "none" : "calc(100vh - 40px)",
+                  overflowY: isNarrow ? "visible" : "auto",
+                }}
+              >
+                <StockNews symbol={overview.symbol} />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {!overview && !loading && !error && (
+          <div style={{ padding: 48, textAlign: "center", color: "#6b7280", fontSize: 14 }}>
+            Enter a symbol above to view stock details
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

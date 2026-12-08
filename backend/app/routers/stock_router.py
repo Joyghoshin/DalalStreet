@@ -660,6 +660,58 @@ def _clean_factor_months(raw) -> list:
     return []
 
 
+VALUATION_KEYS = ("pe", "pb", "ps")
+SECTOR_MEDIAN_KEYS = ("pe", "pb", "ps", "evs")
+VALUATION_MIN_POINTS = 12
+VALUATION_MAX_MONTHS = 72
+MAX_MULTIPLE = 1000.0
+
+
+def _is_month_label(x) -> bool:
+    return isinstance(x, str) and len(x) == 7 and x[4] == "-" and x[:4].isdigit() and x[5:].isdigit()
+
+
+def _is_multiple(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and 0 < v <= MAX_MULTIPLE
+
+
+def _clean_valuation(raw) -> dict:
+    """Month-end P/E, P/B and P/S. A series is kept only if it lines up with the months and has
+    at least 12 real values; empty months stay None. Anything malformed is dropped."""
+    if not isinstance(raw, dict):
+        return {}
+    months = raw.get("months")
+    if (
+        not isinstance(months, list)
+        or not (VALUATION_MIN_POINTS <= len(months) <= VALUATION_MAX_MONTHS)
+        or not all(_is_month_label(m) for m in months)
+    ):
+        return {}
+    out: dict = {}
+    for key in VALUATION_KEYS:
+        vals = raw.get(key)
+        if not isinstance(vals, list) or len(vals) != len(months):
+            continue
+        if not all(v is None or _is_multiple(v) for v in vals):
+            continue
+        if sum(1 for v in vals if v is not None) >= VALUATION_MIN_POINTS:
+            out[key] = list(vals)
+    return {"months": list(months), **out} if out else {}
+
+
+def _clean_sector_medians(snapshot, sector) -> dict:
+    """Median P/E, P/B, P/S and EV/Sales of the tracked stocks in this stock's sector."""
+    table = snapshot.get("sector_medians") if isinstance(snapshot, dict) else None
+    entry = table.get(sector) if isinstance(table, dict) and isinstance(sector, str) else None
+    if not isinstance(entry, dict):
+        return {}
+    out = {k: entry[k] for k in SECTOR_MEDIAN_KEYS if _is_multiple(entry.get(k))}
+    n = entry.get("n")
+    if out and isinstance(n, int) and not isinstance(n, bool) and n > 0:
+        out["n"] = n
+    return out if any(k in out for k in SECTOR_MEDIAN_KEYS) else {}
+
+
 @router.get("/{symbol}/metric-history")
 def get_metric_history(symbol: str):
     """Trend series per metric plus the latest extra metrics for one symbol. Empty when none is published."""
@@ -670,12 +722,21 @@ def get_metric_history(symbol: str):
     history: dict = {}
     extras: dict = {}
     factors: dict = {}
+    valuation: dict = {}
+    sector = None
     if isinstance(entry, dict):
         for key, values in entry.items():
             if not isinstance(key, str) or len(key) > 40:
                 continue
             if key == "_factors":
                 factors = _clean_factors(values)
+                continue
+            if key == "_valuation":
+                valuation = _clean_valuation(values)
+                continue
+            if key == "_sector":
+                if isinstance(values, str) and 0 < len(values.strip()) <= 60:
+                    sector = values.strip()
                 continue
             if key == "_extras":
                 if isinstance(values, dict):
@@ -692,12 +753,16 @@ def get_metric_history(symbol: str):
     universe = snapshot.get("factor_universe") if isinstance(snapshot, dict) else None
     if not months:
         factors = {}
+    sector_medians = _clean_sector_medians(snapshot, sector)
     return {
         "symbol": sym,
-        "as_of": generated if isinstance(generated, str) and (history or extras or factors) else None,
+        "as_of": generated if isinstance(generated, str) and (history or extras or factors or valuation) else None,
         "history": history,
         "extras": extras,
         "factors": factors,
         "factor_months": months if factors else [],
         "factor_universe": universe if factors and isinstance(universe, int) and not isinstance(universe, bool) and universe > 0 else None,
+        "valuation": valuation,
+        "sector": sector,
+        "sector_medians": sector_medians,
     }
