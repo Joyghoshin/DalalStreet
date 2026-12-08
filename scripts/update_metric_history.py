@@ -10,7 +10,7 @@ Output:
     {"generated_utc": "...", "count": N, "failed": ["SYM", ...],
      "symbols": {"RELIANCE": {"trailingEps": [..], "bookValue": [..], ...}}}
 
-Every series has at least 3 finite points. Each symbol may also carry "_extras": the latest
+Every series has at least 3 finite points. Each symbol may also carry "_factors" (five 1-10 scores with 12 monthly values) and "_extras": the latest
 value of extra metrics (EV/EBITDA, current ratio, cash flows, holdings ...) for the View all list. A metric that cannot be computed for a symbol is
 left out, never filled with a guess. Units match what the overview API sends:
 margins and ROE are fractions, debtToEquity is a percent, dividendYield is a percent.
@@ -198,6 +198,157 @@ def build_extras(info) -> dict:
     return out
 
 
+# ---------------------------------------------------------------------------------------------
+# Factor scores (Quality, Valuation, Momentum, Growth, Low risk)
+#
+# Each factor is a 1-10 score: how this stock ranks against the other stocks in the same run
+# (the symbols tracked by the app), not against its own sector. Ten means top tenth.
+# A factor averages the percentile ranks of its components. The 12 monthly values use that
+# month's prices, and the latest annual report that had been out for 90 days by then.
+# Educational only: these are not recommendations.
+# ---------------------------------------------------------------------------------------------
+FACTOR_MONTHS = 12
+MIN_UNIVERSE = 20  # fewer stocks than this and a percentile means nothing
+REPORT_LAG_DAYS = 90
+MOMENTUM_MONTHS = 6
+VOL_WINDOW_DAYS = 126
+FACTOR_COMPONENTS = {
+    "quality": ["roe", "margin"],
+    "valuation": ["earnings_yield", "book_yield"],
+    "momentum": ["momentum"],
+    "growth": ["revenue_growth", "eps_growth"],
+    "lowrisk": ["calm"],  # negated volatility, so higher is better like every other component
+}
+
+
+def _price_series(close):
+    """Closing prices as a clean, timezone-free series, or None."""
+    if close is None or len(close) == 0:
+        return None
+    px = close.dropna()
+    px = px[px > 0]
+    if len(px) == 0:
+        return None
+    if getattr(px.index, "tz", None) is not None:
+        px = px.copy()
+        px.index = px.index.tz_convert(None)
+    return px
+
+
+def compute_monthly_inputs(income, balance, close):
+    """Raw inputs for the last 12 month-ends.
+
+    Returns {"labels": ["2026-01", ...], "rows": [{...}, ...]} oldest first, or None when there
+    is not enough price history (about 18 months are needed).
+    """
+    px = _price_series(close)
+    if px is None or len(px) < 300:
+        return None
+    last = px.index[-1]
+    last_period = last.to_period("M")
+
+    revenue = _row(income, ["Total Revenue", "Operating Revenue"])
+    net_income = _row(income, ["Net Income", "Net Income Common Stockholders"])
+    eps = _row(income, ["Diluted EPS", "Basic EPS"])
+    equity = _row(balance, ["Stockholders Equity", "Common Stock Equity", "Total Equity Gross Minority Interest"])
+    shares = _row(balance, ["Ordinary Shares Number", "Share Issued"])
+
+    fy_dates = sorted(set(revenue) | set(eps) | set(net_income) | set(equity))
+    fundamentals = {}
+    for i, d in enumerate(fy_dates):
+        e = eps.get(d)
+        if e is None and d in net_income and shares.get(d):
+            e = net_income[d] / shares[d]
+        book = equity[d] / shares[d] if d in equity and shares.get(d) else None
+        roe = net_income[d] / equity[d] if d in net_income and equity.get(d, 0) > 0 else None
+        margin = net_income[d] / revenue[d] if d in net_income and revenue.get(d, 0) > 0 else None
+        prev = fy_dates[i - 1] if i > 0 else None
+        rev_g = (revenue[d] / revenue[prev] - 1) if prev is not None and d in revenue and revenue.get(prev, 0) > 0 else None
+        prev_eps = eps.get(prev) if prev is not None else None
+        eps_g = (e / prev_eps - 1) if e is not None and prev_eps is not None and prev_eps > 0 else None
+        fundamentals[d] = {"eps": e, "book": book, "roe": roe, "margin": margin, "rev_g": rev_g, "eps_g": eps_g}
+
+    returns = px.pct_change().dropna()
+    labels, rows = [], []
+    for k in range(FACTOR_MONTHS - 1, -1, -1):
+        p = last_period - k
+        end = min(p.end_time.normalize(), last)
+        labels.append(str(p))
+        price = _close_on_or_before(px, end)
+        past = _close_on_or_before(px, end - pd.DateOffset(months=MOMENTUM_MONTHS))
+        window = returns[returns.index <= end].tail(VOL_WINDOW_DAYS)
+        vol = float(window.std() * math.sqrt(252)) if len(window) >= 60 else None
+
+        usable = [d for d in fy_dates if _naive(d) + pd.Timedelta(days=REPORT_LAG_DAYS) <= end]
+        f = fundamentals[usable[-1]] if usable else {}
+        row = {
+            "momentum": (price / past - 1) if price and past else None,
+            "calm": -vol if vol is not None and math.isfinite(vol) else None,
+            "earnings_yield": f["eps"] / price if price and f.get("eps") is not None else None,
+            "book_yield": f["book"] / price if price and f.get("book") is not None else None,
+            "roe": f.get("roe"),
+            "margin": f.get("margin"),
+            "revenue_growth": f.get("rev_g"),
+            "eps_growth": f.get("eps_g"),
+        }
+        rows.append({key: (float(v) if v is not None and _finite(v) else None) for key, v in row.items()})
+    return {"labels": labels, "rows": rows}
+
+
+def _percentiles(values: dict) -> dict:
+    """{symbol: value} -> {symbol: rank in 0..1}. Ties share the middle rank."""
+    ordered = sorted(values.values())
+    n = len(ordered)
+    out = {}
+    for sym, v in values.items():
+        below = sum(1 for x in ordered if x < v)
+        equal = sum(1 for x in ordered if x == v)
+        out[sym] = (below + 0.5 * equal) / n
+    return out
+
+
+def compute_factors(monthly: dict):
+    """monthly: {symbol: compute_monthly_inputs(...) result}.
+
+    Returns (factors, labels, universe). factors is {symbol: {factor: {"score": int, "history": [12 ints]}}}.
+    A factor missing any of the 12 months is left out for that symbol, never filled in.
+    """
+    usable = {s: m for s, m in monthly.items() if m}
+    if not usable:
+        return {}, [], 0
+    reference = max((m["labels"] for m in usable.values()), key=lambda lab: lab[-1])
+    usable = {s: m for s, m in usable.items() if m["labels"] == reference}  # drop stale tickers
+    if len(usable) < MIN_UNIVERSE:
+        return {}, reference, len(usable)
+
+    # percentile[month][component] = {symbol: rank}
+    percentile = []
+    for month in range(FACTOR_MONTHS):
+        per_component = {}
+        for components in FACTOR_COMPONENTS.values():
+            for comp in components:
+                vals = {s: m["rows"][month][comp] for s, m in usable.items() if m["rows"][month][comp] is not None}
+                per_component[comp] = _percentiles(vals) if len(vals) >= MIN_UNIVERSE else {}
+        percentile.append(per_component)
+
+    factors = {}
+    for sym in usable:
+        out = {}
+        for name, components in FACTOR_COMPONENTS.items():
+            history = []
+            for month in range(FACTOR_MONTHS):
+                ranks = [percentile[month][c][sym] for c in components if sym in percentile[month][c]]
+                if not ranks:
+                    break
+                mean = sum(ranks) / len(ranks)
+                history.append(int(min(10, max(1, math.ceil(mean * 10)))))
+            if len(history) == FACTOR_MONTHS:
+                out[name] = {"score": history[-1], "history": history}
+        if out:
+            factors[sym] = out
+    return factors, reference, len(usable)
+
+
 def fetch_symbol(yf, symbol: str) -> dict:
     """Try the NSE ticker first, then BSE.
 
@@ -213,6 +364,9 @@ def fetch_symbol(yf, symbol: str) -> dict:
                 hist = t.history(period="6y", auto_adjust=False)
                 close = hist["Close"] if hist is not None and not hist.empty else None
                 result = compute_history(income, balance, close, t.dividends)
+                monthly = compute_monthly_inputs(income, balance, close)
+                if monthly:
+                    result["_monthly"] = monthly
         except Exception as e:  # one bad ticker must not stop the run
             print(f"  {symbol}{suffix} statements: {e}", file=sys.stderr)
         try:
@@ -221,7 +375,7 @@ def fetch_symbol(yf, symbol: str) -> dict:
                 result["_extras"] = extras
         except Exception as e:
             print(f"  {symbol}{suffix} info: {e}", file=sys.stderr)
-        if result:
+        if any(k != "_monthly" for k in result):
             return result
     return {}
 
@@ -247,14 +401,15 @@ def main(argv=None, yf_module=None) -> int:
         import yfinance as yf  # noqa: WPS433
 
     symbols = load_symbols(args.symbols_from)
-    result, failed = {}, []
+    result, failed, monthly = {}, [], {}
     for i, sym in enumerate(symbols, 1):
         hist = fetch_symbol(yf, sym)
+        monthly[sym] = hist.pop("_monthly", None)
         if hist:
             result[sym] = hist
         else:
             failed.append(sym)
-        print(f"[{i}/{len(symbols)}] {sym}: {len([k for k in hist if k != '_extras'])} trends, "
+        print(f"[{i}/{len(symbols)}] {sym}: {len([k for k in hist if not k.startswith('_')])} trends, "
               f"{len(hist.get('_extras', {}))} extras")
         time.sleep(args.sleep)
 
@@ -262,10 +417,18 @@ def main(argv=None, yf_module=None) -> int:
         print("No symbol produced any history; not writing a file.", file=sys.stderr)
         return 1
 
+    factors, factor_months, universe = compute_factors(monthly)
+    for sym, f in factors.items():
+        if sym in result:
+            result[sym]["_factors"] = f
+    print(f"Factors: {len(factors)} symbols scored against {universe} tracked stocks")
+
     payload = {
         "generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "count": len(result),
         "failed": failed,
+        "factor_months": factor_months,
+        "factor_universe": universe,
         "symbols": result,
     }
     tmp = args.out + ".tmp"

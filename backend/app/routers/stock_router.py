@@ -548,6 +548,8 @@ HISTORY_EXTRA_FIELDS = {
     "heldPercentInsiders", "heldPercentInstitutions", "fiftyTwoWeekChange",
     "netDebtToEbitda", "priceToCashFlow", "priceToFreeCashFlow", "cashFlowPerShare",
 }
+FACTOR_NAMES = ("quality", "valuation", "momentum", "growth", "lowrisk")
+FACTOR_MONTHS = 12
 HISTORY_SNAPSHOT_URL = os.getenv(
     "METRIC_HISTORY_URL",
     "https://raw.githubusercontent.com/Joyghoshin/DalalStreet/data/metric_history.json"
@@ -622,6 +624,42 @@ def _clean_history_series(values) -> list | None:
     return clean
 
 
+def _is_score(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 10
+
+
+def _clean_factors(raw) -> dict:
+    """Factor scores 1-10 with exactly 12 monthly values each. Anything malformed is dropped."""
+    out: dict = {}
+    if not isinstance(raw, dict):
+        return out
+    for name in FACTOR_NAMES:
+        item = raw.get(name)
+        if not isinstance(item, dict):
+            continue
+        history = item.get("history")
+        score = item.get("score")
+        if (
+            _is_score(score)
+            and isinstance(history, list)
+            and len(history) == FACTOR_MONTHS
+            and all(_is_score(h) for h in history)
+        ):
+            out[name] = {"score": score, "history": list(history)}
+    return out
+
+
+def _clean_factor_months(raw) -> list:
+    """Twelve labels like 2026-06, or an empty list."""
+    if (
+        isinstance(raw, list)
+        and len(raw) == FACTOR_MONTHS
+        and all(isinstance(x, str) and len(x) == 7 and x[4] == "-" and x[:4].isdigit() and x[5:].isdigit() for x in raw)
+    ):
+        return list(raw)
+    return []
+
+
 @router.get("/{symbol}/metric-history")
 def get_metric_history(symbol: str):
     """Trend series per metric plus the latest extra metrics for one symbol. Empty when none is published."""
@@ -631,9 +669,13 @@ def get_metric_history(symbol: str):
     entry = symbols.get(sym) if isinstance(symbols, dict) else None
     history: dict = {}
     extras: dict = {}
+    factors: dict = {}
     if isinstance(entry, dict):
         for key, values in entry.items():
             if not isinstance(key, str) or len(key) > 40:
+                continue
+            if key == "_factors":
+                factors = _clean_factors(values)
                 continue
             if key == "_extras":
                 if isinstance(values, dict):
@@ -646,9 +688,16 @@ def get_metric_history(symbol: str):
             if series is not None:
                 history[key] = series
     generated = snapshot.get("generated_utc") if isinstance(snapshot, dict) else None
+    months = _clean_factor_months(snapshot.get("factor_months")) if isinstance(snapshot, dict) else []
+    universe = snapshot.get("factor_universe") if isinstance(snapshot, dict) else None
+    if not months:
+        factors = {}
     return {
         "symbol": sym,
-        "as_of": generated if isinstance(generated, str) and (history or extras) else None,
+        "as_of": generated if isinstance(generated, str) and (history or extras or factors) else None,
         "history": history,
         "extras": extras,
+        "factors": factors,
+        "factor_months": months if factors else [],
+        "factor_universe": universe if factors and isinstance(universe, int) and not isinstance(universe, bool) and universe > 0 else None,
     }

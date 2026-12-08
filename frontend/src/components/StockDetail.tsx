@@ -7,6 +7,8 @@ import StockNews from "./StockNews";
 import StockAiSummary from "./StockAiSummary";
 import StockSparkline from "./StockSparkline";
 import StockTicker from "./StockTicker";
+import StockFaqs from "./StockFaqs";
+import StockFactors from "./StockFactors";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
@@ -381,6 +383,8 @@ export default function StockDetail() {
                 <div style={{ display: "flex", flexDirection: "column", gap: 28 }}>
                   <StockPriceChart symbol={overview.symbol} />
                   <StockKeyMetrics overview={overview} />
+                  <StockFaqs overview={overview} />
+                  <StockFactors symbol={overview.symbol} />
                 </div>
 
                 {/* Data note */}
