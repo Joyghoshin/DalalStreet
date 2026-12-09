@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
@@ -32,8 +32,18 @@ const CHART_TYPES: { key: ChartType; label: string }[] = [
   { key: "line", label: "Line" },
 ];
 
-const HEIGHT = 320;
 const PAD = { top: 20, right: 64, bottom: 40, left: 8 };
+const MIN_VISIBLE = 8; // the most you can zoom in: this many candles
+const ZOOM_STEP = 1.25; // one click on + or -
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+/** Chart height follows the width: shorter on phones, taller on wide screens. */
+function chartHeight(width: number): number {
+  return Math.round(clamp(width * 0.42, 240, 460));
+}
 const DEFAULT_PERIOD: Period = "1mo";
 const DEFAULT_TYPE: ChartType = "candle";
 const UP = "var(--color-profit, #22c55e)";
@@ -98,6 +108,13 @@ export default function StockPriceChart({ symbol }: { symbol: string }) {
   const [reloadKey, setReloadKey] = useState(0);
   const [width, setWidth] = useState(600);
   const [wrapEl, setWrapEl] = useState<HTMLDivElement | null>(null);
+  const [areaEl, setAreaEl] = useState<HTMLDivElement | null>(null);
+  // Zoom window: which candles are on screen. null = everything.
+  const [view, setView] = useState<{ start: number; count: number } | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const dragRef = useRef<{ x: number; start: number } | null>(null);
+  const geomRef = useRef({ n: 0, count: 0, start: 0, innerW: 1 });
+  const HEIGHT = chartHeight(width);
 
   // Candles belong to one symbol; never show another symbol's data while loading.
   const candles: Candle[] = loaded && loaded.symbol === symbol ? loaded.list : [];
@@ -106,7 +123,13 @@ export default function StockPriceChart({ symbol }: { symbol: string }) {
   useEffect(() => {
     setPeriod(DEFAULT_PERIOD);
     setHoverIdx(null);
+    setView(null);
   }, [symbol]);
+
+  // A new period brings new candles, so start fully zoomed out.
+  useEffect(() => {
+    setView(null);
+  }, [period]);
 
   // Track the container width.
   useEffect(() => {
@@ -145,8 +168,60 @@ export default function StockPriceChart({ symbol }: { symbol: string }) {
     };
   }, [symbol, period, reloadKey]);
 
+  // The slice of candles on screen.
+  const total = candles.length;
+  const minCount = Math.min(MIN_VISIBLE, total);
+  const count = view ? clamp(Math.round(view.count), minCount, total) : total;
+  const start = view ? clamp(Math.round(view.start), 0, Math.max(0, total - count)) : 0;
+  const zoomed = total > 0 && count < total;
+  const visible = useMemo(() => candles.slice(start, start + count), [candles, start, count]);
+  const innerWNow = width - PAD.left - PAD.right;
+
+  // Latest geometry for the wheel handler (which is attached once, outside React).
+  useEffect(() => {
+    geomRef.current = { n: total, count, start, innerW: Math.max(1, innerWNow) };
+  });
+
+  const zoomTo = (newCount: number, anchorFrac: number) => {
+    const g = geomRef.current;
+    if (g.n < 2) return;
+    const lo = Math.min(MIN_VISIBLE, g.n);
+    const c = clamp(Math.round(newCount), lo, g.n);
+    if (c >= g.n) {
+      setView(null);
+      return;
+    }
+    const anchor = g.start + anchorFrac * g.count;
+    setView({ start: clamp(Math.round(anchor - anchorFrac * c), 0, g.n - c), count: c });
+  };
+  const zoomBy = (factor: number) => zoomTo(geomRef.current.count / factor, 0.5);
+
+  // Mouse wheel zooms around the pointer. Attached natively so it can stop the page scrolling.
+  useEffect(() => {
+    if (!areaEl) return;
+    const onWheel = (e: WheelEvent) => {
+      const g = geomRef.current;
+      if (g.n < 2) return;
+      const zoomIn = e.deltaY < 0;
+      const lo = Math.min(MIN_VISIBLE, g.n);
+      // At the limit, let the page scroll instead of trapping the wheel.
+      if ((zoomIn && g.count <= lo) || (!zoomIn && g.count >= g.n)) return;
+      e.preventDefault();
+      const rect = areaEl.getBoundingClientRect();
+      const frac = clamp((e.clientX - rect.left - PAD.left) / g.innerW, 0, 1);
+      const factor = Math.exp((Math.min(Math.abs(e.deltaY), 120) / 120) * 0.2);
+      let next = Math.round(zoomIn ? g.count / factor : g.count * factor);
+      if (next === g.count) next += zoomIn ? -1 : 1;
+      zoomTo(next, frac);
+    };
+    areaEl.addEventListener("wheel", onWheel, { passive: false });
+    return () => areaEl.removeEventListener("wheel", onWheel);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [areaEl]);
+
   const chart = useMemo(() => {
-    if (!candles.length) return null;
+    if (!visible.length) return null;
+    const candles = visible;
     const closes = candles.map((c) => c.close);
     const opens = candles.map((c, i) => (isNum(c.open) ? c.open : i > 0 ? candles[i - 1].close : c.close));
     const lows = chartType === "line" ? closes : candles.map((c, i) => Math.min(c.low, c.high, c.close, opens[i]));
@@ -166,7 +241,7 @@ export default function StockPriceChart({ symbol }: { symbol: string }) {
     const slot = innerW / n;
     const toX = (i: number) => PAD.left + (i + 0.5) * slot;
     const toY = (p: number) => PAD.top + ((maxP - p) / rangeP) * innerH;
-    const bodyW = Math.max(1, Math.min(14, slot * 0.64));
+    const bodyW = Math.max(1, Math.min(30, slot * 0.64));
 
     const positive = closes[n - 1] >= closes[0];
 
@@ -184,7 +259,7 @@ export default function StockPriceChart({ symbol }: { symbol: string }) {
       return { y: PAD.top + (i / tickCount) * innerH, label: formatINR(value, decimals) };
     });
 
-    const labelCount = Math.min(n, 6);
+    const labelCount = Math.max(2, Math.min(n, Math.floor(innerW / 90)));
     const xLabels: { x: number; label: string }[] = [];
     const seen = new Set<number>();
     for (let k = 0; k < labelCount; k++) {
@@ -195,28 +270,51 @@ export default function StockPriceChart({ symbol }: { symbol: string }) {
     }
 
     const lastY = toY(closes[n - 1]);
-    return { closes, opens, toX, toY, positive, line, area, ticks, xLabels, innerW, innerH, baseY, n, slot, bodyW, lastY, decimals };
-  }, [candles, width, period, chartType]);
+    return {  closes, opens, toX, toY, positive, line, area, ticks, xLabels, innerW, innerH, baseY, n, slot, bodyW, lastY, decimals };
+  }, [visible, width, HEIGHT, period, chartType]);
 
-  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!zoomed || (e.pointerType === "mouse" && e.button !== 0)) return;
+    dragRef.current = { x: e.clientX, start };
+    setDragging(true);
+    setHoverIdx(null);
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!chart || chart.n === 0) return;
+    const drag = dragRef.current;
+    if (drag) {
+      // Dragging right moves back in time, like grabbing the chart.
+      const moved = Math.round((e.clientX - drag.x) / chart.slot);
+      setView({ start: clamp(drag.start - moved, 0, total - count), count });
+      return;
+    }
     const rect = e.currentTarget.getBoundingClientRect();
-    const mouseX = e.clientX - rect.left;
-    const idx = Math.floor((mouseX - PAD.left) / chart.slot);
-    setHoverIdx(Math.max(0, Math.min(chart.n - 1, idx)));
+    const idx = Math.floor((e.clientX - rect.left - PAD.left) / chart.slot);
+    setHoverIdx(clamp(idx, 0, chart.n - 1));
+  };
+
+  const endDrag = () => {
+    dragRef.current = null;
+    setDragging(false);
   };
 
   const handleMouseLeave = () => setHoverIdx(null);
 
-  const showHover = chart !== null && hoverIdx !== null && hoverIdx >= 0 && hoverIdx < candles.length;
+  const showHover = chart !== null && hoverIdx !== null && hoverIdx >= 0 && hoverIdx < visible.length;
   const hoverX = showHover && chart ? chart.toX(hoverIdx as number) : 0;
   const hoverY = showHover && chart ? chart.toY(chart.closes[hoverIdx as number]) : 0;
-  const hoverCandle = showHover ? candles[hoverIdx as number] : null;
+  const hoverCandle = showHover ? visible[hoverIdx as number] : null;
   const hoverOpen = showHover && chart ? chart.opens[hoverIdx as number] : 0;
   const tooltipLeft = hoverX > width - 190 ? hoverX - 170 : hoverX + 14;
 
   const lineColor = chart && !chart.positive ? DOWN : UP;
   const showSpinner = loading && candles.length === 0;
+  const rangeLabel =
+    zoomed && visible.length > 1
+      ? `${formatAxisLabel(visible[0].date, period)} – ${formatAxisLabel(visible[visible.length - 1].date, period)}`
+      : "";
   const showHardError = !!error && candles.length === 0;
   const showEmpty = !loading && !error && candles.length === 0;
 
@@ -233,7 +331,9 @@ export default function StockPriceChart({ symbol }: { symbol: string }) {
     transition: "all 0.15s",
   });
 
-  const lastClose = chart ? chart.closes[chart.n - 1] : null;
+  // The last-price tag only makes sense when the newest candle is on screen.
+  const atLatest = start + count >= total;
+  const lastClose = chart && atLatest ? chart.closes[chart.n - 1] : null;
 
   return (
     <div
@@ -266,6 +366,22 @@ export default function StockPriceChart({ symbol }: { symbol: string }) {
             <span style={{ marginLeft: 8, fontSize: 12, color: "#f87171" }}>Could not refresh: {error}</span>
           )}
         </div>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <div
+          role="group"
+          aria-label="Zoom"
+          style={{
+            display: "flex", gap: 2, padding: 3, borderRadius: 8,
+            background: "var(--color-surface-card)", border: "1px solid var(--color-surface-border)",
+          }}
+        >
+          <button type="button" aria-label="Zoom out" title="Zoom out" disabled={!zoomed} onClick={() => zoomBy(1 / ZOOM_STEP)}
+            style={{ ...pill(false), padding: "6px 10px", opacity: zoomed ? 1 : 0.4, cursor: zoomed ? "pointer" : "default" }}>−</button>
+          <button type="button" aria-label="Zoom in" title="Zoom in" disabled={total <= MIN_VISIBLE || count <= minCount} onClick={() => zoomBy(ZOOM_STEP)}
+            style={{ ...pill(false), padding: "6px 10px", opacity: total > MIN_VISIBLE && count > minCount ? 1 : 0.4, cursor: total > MIN_VISIBLE && count > minCount ? "pointer" : "default" }}>+</button>
+          <button type="button" aria-label="Reset zoom" title="Reset zoom" disabled={!zoomed} onClick={() => setView(null)}
+            style={{ ...pill(false), opacity: zoomed ? 1 : 0.4, cursor: zoomed ? "pointer" : "default" }}>Reset</button>
+        </div>
         <div
           role="group"
           aria-label="Chart type"
@@ -280,17 +396,26 @@ export default function StockPriceChart({ symbol }: { symbol: string }) {
             </button>
           ))}
         </div>
+        </div>
       </div>
 
       {/* Chart area */}
       <div
+        ref={setAreaEl}
         style={{
           width: "100%", height: HEIGHT, position: "relative",
           opacity: loading && candles.length > 0 ? 0.5 : 1,
           transition: "opacity 0.2s",
+          cursor: zoomed ? (dragging ? "grabbing" : "grab") : "crosshair",
+          touchAction: "pan-y", // vertical swipes still scroll the page; horizontal ones pan the chart
+          userSelect: "none",
         }}
-        onMouseMove={handleMouseMove}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
         onMouseLeave={handleMouseLeave}
+        onDoubleClick={() => setView(null)}
       >
         {chart && (
           <svg
@@ -332,7 +457,7 @@ export default function StockPriceChart({ symbol }: { symbol: string }) {
             )}
 
             {chartType === "candle" &&
-              candles.map((c, i) => {
+              visible.map((c, i) => {
                 const o = chart.opens[i];
                 const up = c.close >= o;
                 const color = up ? UP : DOWN;
@@ -348,7 +473,7 @@ export default function StockPriceChart({ symbol }: { symbol: string }) {
               })}
 
             {chartType === "bar" &&
-              candles.map((c, i) => {
+              visible.map((c, i) => {
                 const o = chart.opens[i];
                 const color = c.close >= o ? UP : DOWN;
                 const x = chart.toX(i);
@@ -471,6 +596,13 @@ export default function StockPriceChart({ symbol }: { symbol: string }) {
           </div>
         )}
       </div>
+
+      {chart && total > MIN_VISIBLE && (
+        <div style={{ padding: "6px 14px 8px", fontSize: 11, color: "#6b7280", display: "flex", gap: 8, justifyContent: "space-between", flexWrap: "wrap" }}>
+          <span>{zoomed ? `Showing ${rangeLabel}` : "Scroll to zoom in"}</span>
+          <span>{zoomed ? "Drag to pan · double-click to reset" : "Then drag to pan"}</span>
+        </div>
+      )}
     </div>
   );
 }

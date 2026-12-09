@@ -47,6 +47,16 @@ jobs:
           curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/metric_history.json" -o /tmp/previous_history.json || echo "No previous history yet"
           python scripts/update_metric_history.py --symbols-from /tmp/fundamentals.json --out /tmp/metric_history.json
 
+      - name: Build the financial statements
+        continue-on-error: true
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/financials.json" -o /tmp/previous_financials.json || echo "No previous financials yet"
+          ARGS="--symbols-from /tmp/fundamentals.json --out /tmp/financials.json"
+          if [ -s /tmp/previous_financials.json ]; then
+            ARGS="$ARGS --previous /tmp/previous_financials.json"
+          fi
+          python scripts/update_financials.py $ARGS
+
       - name: Check the snapshot
         run: |
           if [ ! -s /tmp/fundamentals.json ]; then
@@ -70,6 +80,14 @@ jobs:
           elif [ -s /tmp/previous_history.json ] && python -c "import json; json.load(open('/tmp/previous_history.json'))"; then
             cp /tmp/previous_history.json metric_history.json
             git add metric_history.json
+          fi
+          # Same rule for the financial statements: today's file, else yesterday's.
+          if [ -s /tmp/financials.json ]; then
+            cp /tmp/financials.json financials.json
+            git add financials.json
+          elif [ -s /tmp/previous_financials.json ] && python -c "import json; json.load(open('/tmp/previous_financials.json'))"; then
+            cp /tmp/previous_financials.json financials.json
+            git add financials.json
           fi
           git commit -m "Update fundamentals snapshot"
           git push --force origin data-new:data

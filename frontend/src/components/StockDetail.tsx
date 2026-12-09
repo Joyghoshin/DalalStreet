@@ -10,6 +10,9 @@ import StockTicker from "./StockTicker";
 import StockFaqs from "./StockFaqs";
 import StockFactors from "./StockFactors";
 import StockValuation from "./StockValuation";
+import StockTechnicals from "./StockTechnicals";
+import StockFinancials from "./StockFinancials";
+import StockJumpBar, { AiToolkitPlaceholder } from "./StockShortcuts";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
@@ -188,10 +191,9 @@ export default function StockDetail() {
         background: "var(--color-surface-card)",
         border: "1px solid var(--color-surface-border)",
         borderRadius: 16,
-        overflow: "hidden",
+        overflow: "clip", // keeps the rounded corners without making a scroll box, so sticky works
         display: "flex",
         flexDirection: "column",
-        height: "100%",
         minHeight: 520,
       }}
     >
@@ -252,7 +254,7 @@ export default function StockDetail() {
       />
 
       {/* Content */}
-      <div style={{ flex: 1, padding: isNarrow ? 16 : 28, overflow: "auto" }}>
+      <div style={{ flex: 1, padding: isNarrow ? 16 : 28 }}>
         {error && (
           <div
             style={{
@@ -284,6 +286,8 @@ export default function StockDetail() {
             >
               {/* LEFT: identity, price, AI summary, ranges, chart, metrics */}
               <div style={{ minWidth: 0 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 16, flexWrap: "wrap" }}>
+                <div style={{ minWidth: 0 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
                   <h2
                     style={{
@@ -318,6 +322,9 @@ export default function StockDetail() {
 
                 <div style={{ marginTop: 6, fontSize: 14, color: "#8b95a5" }}>
                   {[exchangeDisplay, overview.symbol, overview.sector].filter(Boolean).join(", ")}
+                </div>
+                </div>
+                <AiToolkitPlaceholder />
                 </div>
 
                 {/* Price + ranges on the left, AI summary on the right, same height */}
@@ -383,10 +390,24 @@ export default function StockDetail() {
 
                 <div style={{ display: "flex", flexDirection: "column", gap: 28 }}>
                   <StockPriceChart symbol={overview.symbol} />
-                  <StockKeyMetrics overview={overview} />
-                  <StockFaqs overview={overview} />
-                  <StockFactors symbol={overview.symbol} />
-                  <StockValuation overview={overview} />
+                  <div id="sec-key-metrics" style={{ scrollMarginTop: 16 }}>
+                    <StockKeyMetrics overview={overview} />
+                  </div>
+                  <div id="sec-faqs" style={{ scrollMarginTop: 16 }}>
+                    <StockFaqs overview={overview} />
+                  </div>
+                  <div id="sec-factors" style={{ scrollMarginTop: 16 }}>
+                    <StockFactors symbol={overview.symbol} />
+                  </div>
+                  <div id="sec-valuation" style={{ scrollMarginTop: 16 }}>
+                    <StockValuation overview={overview} />
+                  </div>
+                  <div id="sec-technicals" style={{ scrollMarginTop: 16 }}>
+                    <StockTechnicals symbol={overview.symbol} />
+                  </div>
+                  <div id="sec-financials" style={{ scrollMarginTop: 16 }}>
+                    <StockFinancials symbol={overview.symbol} />
+                  </div>
                 </div>
 
                 {/* Data note */}
@@ -403,10 +424,12 @@ export default function StockDetail() {
               {/* RIGHT: news, starting at the top next to the header */}
               <div
                 style={{
+                  // The news stays in view while the left column scrolls with the page.
                   position: isNarrow ? "static" : "sticky",
-                  top: 16,
-                  maxHeight: isNarrow ? "none" : "calc(100vh - 40px)",
+                  top: 12,
+                  maxHeight: isNarrow ? "none" : "calc(100vh - 24px)",
                   overflowY: isNarrow ? "visible" : "auto",
+                  overscrollBehavior: "contain",
                 }}
               >
                 <StockNews symbol={overview.symbol} />
@@ -414,6 +437,8 @@ export default function StockDetail() {
             </div>
           </div>
         )}
+
+        {overview && <StockJumpBar inset={isNarrow ? 16 : 28} />}
 
         {!overview && !loading && !error && (
           <div style={{ padding: 48, textAlign: "center", color: "#6b7280", fontSize: 14 }}>
