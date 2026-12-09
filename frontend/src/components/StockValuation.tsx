@@ -12,6 +12,7 @@ export interface ValuationInput {
   company_name?: string;
   sector?: string;
   price?: number;
+  marketCap?: number;
   trailingPE?: number;
   priceToBook?: number;
 }
@@ -124,10 +125,17 @@ function impliedGrowth(i: DcfInputs): { g: number; bound: "low" | "high" | null 
   return { g: (lo + hi) / 2, bound: null };
 }
 
-function buildDcf(price: number | undefined, sector: string | undefined | null, extras: Record<string, number>): DcfInputs | "financial" | null {
+function buildDcf(
+  price: number | undefined,
+  marketCap: number | undefined,
+  sector: string | undefined | null,
+  extras: Record<string, number>,
+): DcfInputs | "financial" | null {
   if (sector && /financial/i.test(sector)) return "financial";
   const revenue = extras.totalRevenue;
-  const shares = extras.sharesOutstanding;
+  // Yahoo sometimes leaves the share count out of a day's data; market cap over price is the same number.
+  let shares: number | undefined = extras.sharesOutstanding;
+  if (!isNum(shares) && isNum(marketCap) && isNum(price) && price > 0) shares = marketCap / price;
   const debt = extras.totalDebt;
   const cash = extras.totalCash;
   let margin = extras.ebitdaMargins;
@@ -530,7 +538,11 @@ export default function StockValuation({ overview }: { overview: ValuationInput 
 
   const nowPe = isNum(overview.trailingPE) && overview.trailingPE > 0 ? overview.trailingPE : null;
   const nowPb = isNum(overview.priceToBook) && overview.priceToBook > 0 ? overview.priceToBook : null;
-  const nowPs = isNum(extras.priceToSalesTrailing12Months) && extras.priceToSalesTrailing12Months > 0 ? extras.priceToSalesTrailing12Months : null;
+  let nowPs: number | null =
+    isNum(extras.priceToSalesTrailing12Months) && extras.priceToSalesTrailing12Months > 0 ? extras.priceToSalesTrailing12Months : null;
+  if (nowPs === null && isNum(overview.marketCap) && overview.marketCap > 0 && isNum(extras.totalRevenue) && extras.totalRevenue > 0) {
+    nowPs = overview.marketCap / extras.totalRevenue; // market cap over the latest 12-month revenue
+  }
   const nowEvs = isNum(extras.enterpriseToRevenue) && extras.enterpriseToRevenue > 0 ? extras.enterpriseToRevenue : null;
 
   const rows: Row[] = [
@@ -540,7 +552,7 @@ export default function StockValuation({ overview }: { overview: ValuationInput 
     { label: "EV/Sales", now: nowEvs, own: null, sector: medians.evs ?? null },
   ].filter((r) => r.now !== null || r.own !== null || r.sector !== null);
 
-  const dcfInputs = buildDcf(overview.price, sectorName, extras);
+  const dcfInputs = buildDcf(overview.price, overview.marketCap, sectorName, extras);
   const dcf = dcfInputs && dcfInputs !== "financial" ? dcfInputs : null;
   const implied = dcf ? impliedGrowth(dcf) : null;
 
