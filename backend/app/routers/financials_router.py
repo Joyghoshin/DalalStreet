@@ -30,6 +30,7 @@ SYMBOL_RE = re.compile(r"^[A-Z0-9&\-]{1,20}$")
 STATEMENTS = ("income", "balance", "cashflow")
 FREQS = ("quarterly", "annual")
 STYLES = {"", "total", "sub", "indent"}
+SOURCES = {"yahoo", "indianapi"}
 KINDS = {"money", "share"}
 MAX_PERIODS = 12
 MAX_ROWS = 40
@@ -117,7 +118,8 @@ def _clean_statement(raw):
         style = r.get("style") if r.get("style") in STYLES else ""
         kind = r.get("kind") if r.get("kind") in KINDS else "money"
         rows.append({"id": rid, "label": label, "style": style, "kind": kind, "values": values})
-    return {"periods": periods, "rows": rows} if rows else None
+    source = raw.get("source") if raw.get("source") in SOURCES else "yahoo"
+    return {"periods": periods, "rows": rows, "source": source} if rows else None
 
 
 def clean_entry(entry) -> dict:

@@ -22,6 +22,7 @@ interface Row {
 interface Statement {
   periods: Period[];
   rows: Row[];
+  source: "yahoo" | "indianapi";
 }
 interface Financials {
   currency: string;
@@ -64,7 +65,7 @@ function parseStatement(raw: unknown): Statement | null {
       values: o.values.map((v) => (isNum(v) ? v : null)),
     });
   }
-  return rows.length ? { periods, rows } : null;
+  return rows.length ? { periods, rows, source: r.source === "indianapi" ? "indianapi" : "yahoo" } : null;
 }
 
 function parseBlock(raw: unknown): Partial<Record<StatementKey, Statement>> {
@@ -345,7 +346,7 @@ export default function StockFinancials({ symbol }: { symbol: string }): React.J
         <div style={{ marginTop: 10, fontSize: 12, color: "#6b7280", lineHeight: 1.6 }}>
           Consolidated · figures in {fin.unit === "Cr" ? "₹ crore" : `${fin.unit.replace(" Mn", "")} million`} except per-share values
           {fin.currency !== "INR" && <> · this company reports in {fin.currency}</>}
-          {" "}· source Yahoo Finance{fin.asOf && <> · updated {new Date(fin.asOf).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}</>}
+          {" "}· source {stmt.source === "indianapi" ? "indianapi.in" : "Yahoo Finance"}{fin.asOf && <> · updated {new Date(fin.asOf).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}</>}
         </div>
       )}
     </section>

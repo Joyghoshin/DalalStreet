@@ -49,6 +49,9 @@ jobs:
 
       - name: Build the financial statements
         continue-on-error: true
+        env:
+          # Optional: without this secret the indianapi.in fallback is simply skipped.
+          INDIANAPI_KEY: ${{ secrets.INDIANAPI_KEY }}
         run: |
           curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/financials.json" -o /tmp/previous_financials.json || echo "No previous financials yet"
           ARGS="--symbols-from /tmp/fundamentals.json --out /tmp/financials.json"
