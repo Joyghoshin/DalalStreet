@@ -37,6 +37,19 @@ DEFAULT_WATCHLIST = [
     "SATIN", "ASIRVAD", "ANNAPURNA", "AROHAN", "FUSION", "SATIN", "ASIRVAD",
 ]
 
+# Popular stocks that were missing from the list above (new-age listings, banks, IT, PSUs, pharma ...).
+# Anything not in the tracked list has no Factors, Valuation or Financials, so add symbols here.
+EXTRA_SYMBOLS = [
+    "ETERNAL", "SWIGGY", "PAYTM", "NYKAA", "POLICYBZR", "DELHIVERY", "HYUNDAI", "LICI", "JIOFIN",
+    "DMART", "TRENT", "ZYDUSLIFE", "VEDL", "TATAPOWER", "PFC", "RECLTD", "BANKBARODA", "PNB", "CANBK",
+    "IDFCFIRSTB", "YESBANK", "BAJAJ-AUTO", "COFORGE", "PERSISTENT", "MPHASIS", "NAUKRI", "INDHOTEL",
+    "GAIL", "IOC", "SIEMENS", "ABB", "DLF", "LODHA", "APOLLOHOSP", "MAXHEALTH", "LUPIN", "AUROPHARMA",
+    "TORNTPHARM", "MANKIND", "BHARATFORG", "MOTHERSON", "VBL", "JUBLFOOD", "IREDA", "SUZLON", "NHPC",
+    "DIXON", "KALYANKJIL", "BSE", "CDSL", "ANGELONE", "TATAELXSI", "LTTS", "OFSS", "NTPCGREEN",
+    "WAAREEENER", "PREMIERENE", "ACMESOLAR", "TATATECH", "INOXWIND", "BHEL", "IDEA", "GODREJPROP",
+    "OBEROIRLTY", "PHOENIXLTD", "UNOMINDA", "SONACOMS", "BOSCHLTD", "MRF", "BALKRISIND", "CUMMINSIND",
+]
+
 # NSE_OVERRIDES from backend/app/services/data_fetcher.py
 NSE_OVERRIDES = {
     "TATAMOTORS": "TMPV.NS",
@@ -86,14 +99,14 @@ FIELDS_TO_KEEP = [
     "currency", "exchange",
 ]
 
-MAX_SYMBOLS = 150
+MAX_SYMBOLS = 260
 SLEEP_BETWEEN = 2.0
 RETRY_SLEEP = 5.0
 MIN_LONGNAME_RATIO = 0.20
 
 
 def build_symbol_list() -> List[str]:
-    """Combine DEFAULT_WATCHLIST and NSE_OVERRIDES keys, dedupe, cap at MAX_SYMBOLS."""
+    """Combine DEFAULT_WATCHLIST, NSE_OVERRIDES keys and EXTRA_SYMBOLS, dedupe, cap at MAX_SYMBOLS."""
     seen = set()
     result = []
     for sym in DEFAULT_WATCHLIST:
@@ -101,6 +114,10 @@ def build_symbol_list() -> List[str]:
             seen.add(sym)
             result.append(sym)
     for sym in NSE_OVERRIDES.keys():
+        if sym not in seen:
+            seen.add(sym)
+            result.append(sym)
+    for sym in EXTRA_SYMBOLS:
         if sym not in seen:
             seen.add(sym)
             result.append(sym)
