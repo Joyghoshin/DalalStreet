@@ -1,9 +1,9 @@
 import os
 import time
-import requests
 from groq import Groq
 from app.services.trade_engine import get_holdings, get_cash, get_orders
 from app.services.data_fetcher import get_live_price
+from app.services.usage_tracker import record_llm
 from app.routers.stock_router import get_overview
 
 client = Groq(api_key=os.getenv("GROQ_API_KEY"))
@@ -33,41 +33,11 @@ Rules:
 def _log_to_central_tracker(feature_name, prompt_tokens, completion_tokens,
                              latency_ms, success, error_message=None):
     """
-    Reports this Groq call to the shared cross-app usage dashboard (a
-    separate Convex project, llm-usage-tracker). Best-effort only — if the
-    tracker is unreachable, misconfigured, or rejects the request, we print
-    a warning and move on rather than let it break an actual chat response.
+    Reports this Groq call to the shared cross-app usage dashboard (the llm-usage-tracker Convex
+    project). The event is queued and sent by a background thread (app/services/usage_tracker.py),
+    so a slow or unreachable tracker never delays a chat reply or breaks it.
     """
-    url = os.getenv("USAGE_TRACKER_URL", "")
-    secret = os.getenv("USAGE_LOG_SECRET", "")
-
-    if not url or not secret:
-        return
-
-    try:
-        resp = requests.post(
-            f"{url}/logUsage",
-            headers={
-                "Content-Type": "application/json",
-                "x-usage-secret": secret,
-            },
-            json={
-                "appName": "dalal-street-ai",
-                "feature": feature_name,
-                "model": MODEL,
-                "promptTokens": prompt_tokens,
-                "completionTokens": completion_tokens,
-                "totalTokens": prompt_tokens + completion_tokens,
-                "latencyMs": latency_ms,
-                "success": success,
-                "errorMessage": error_message,
-            },
-            timeout=5,
-        )
-        if resp.status_code != 200:
-            print(f"⚠️  Usage tracker returned {resp.status_code}: {resp.text}")
-    except Exception as e:
-        print(f"⚠️  Failed to log to central usage tracker: {e}")
+    record_llm(feature_name, MODEL, prompt_tokens, completion_tokens, latency_ms, success, error_message)
 
 
 def _build_live_context() -> str:

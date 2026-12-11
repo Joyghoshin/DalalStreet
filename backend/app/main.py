@@ -10,10 +10,17 @@ from app.routers import chart_router
 from app.routers import stock_router
 from app.routers import technicals_router
 from app.routers import financials_router
+from app.routers import segments_router
 from app.services.data_fetcher import warm_cache
+from app.services import usage_tracker
 from app.routers.market import DEFAULT_WATCHLIST, INDICES
 
 app = FastAPI(title="DalalStreet AI API", version="2.0")
+
+# Usage tracking: outside calls (Yahoo, GitHub, News) are timed by install(); our own endpoints by the middleware.
+# Both are no-ops unless USAGE_TRACKER_URL and USAGE_LOG_SECRET are set.
+usage_tracker.install()
+app.add_middleware(usage_tracker.ApiTimingMiddleware)
 
 allowed_origins_env = os.getenv("ALLOWED_ORIGINS")
 if allowed_origins_env:
@@ -59,6 +66,7 @@ app.include_router(chart_router.router)    # prefix already set to /api/chart in
 app.include_router(stock_router.router)    # prefix already set to /api/stock inside
 app.include_router(technicals_router.router)  # /api/stock/{symbol}/technicals
 app.include_router(financials_router.router)  # /api/stock/{symbol}/financials
+app.include_router(segments_router.router)  # /api/stock/{symbol}/segments
 
 @app.get("/")
 def root():

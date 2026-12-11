@@ -1,5 +1,6 @@
 "use client";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { buildFinancialFaqs } from "./financialFaqs";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const SANS = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
@@ -162,13 +163,14 @@ function RowChart({ row, periods, unit }: { row: Row; periods: Period[]; unit: s
   );
 }
 
-export default function StockFinancials({ symbol }: { symbol: string }): React.JSX.Element {
+export default function StockFinancials({ symbol, name }: { symbol: string; name?: string }): React.JSX.Element {
   const [loaded, setLoaded] = useState<{ symbol: string; data: Financials | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [tab, setTab] = useState<StatementKey>("income");
   const [freq, setFreq] = useState<Freq>("quarterly");
   const [open, setOpen] = useState<string | null>(null);
+  const [faqOpen, setFaqOpen] = useState<Record<number, boolean>>({ 0: true });
 
   useEffect(() => {
     let cancelled = false;
@@ -193,6 +195,17 @@ export default function StockFinancials({ symbol }: { symbol: string }): React.J
   const fin = loaded && loaded.symbol === symbol ? loaded.data : null;
   const loading = !(loaded && loaded.symbol === symbol) && !error;
   const stmt = fin ? fin[freq][tab] : undefined;
+  const faqs = useMemo(
+    () =>
+      fin
+        ? buildFinancialFaqs(name || symbol, {
+            unit: fin.unit,
+            quarterly: { income: fin.quarterly.income },
+            annual: { income: fin.annual.income, balance: fin.annual.balance, cashflow: fin.annual.cashflow },
+          })
+        : [],
+    [fin, name, symbol],
+  );
 
   // A row that was open belongs to one statement; close it when the view changes.
   useEffect(() => {
@@ -347,6 +360,30 @@ export default function StockFinancials({ symbol }: { symbol: string }): React.J
           Consolidated · figures in {fin.unit === "Cr" ? "₹ crore" : `${fin.unit.replace(" Mn", "")} million`} except per-share values
           {fin.currency !== "INR" && <> · this company reports in {fin.currency}</>}
           {" "}· source {stmt.source === "indianapi" ? "indianapi.in" : "Yahoo Finance"}{fin.asOf && <> · updated {new Date(fin.asOf).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}</>}
+        </div>
+      )}
+
+      {faqs.length > 0 && (
+        <div style={{ marginTop: 20, background: "var(--color-surface-elevated)", border: "1px solid var(--color-surface-border)", borderRadius: 14, padding: "18px 24px 8px" }}>
+          <div style={{ fontSize: 13, fontWeight: 600, letterSpacing: "0.06em", textTransform: "uppercase", color: "#9ca3af", paddingBottom: 12, marginBottom: 4 }}>
+            FAQs · Financials
+          </div>
+          {faqs.map((f, i) => {
+            const isOpen = !!faqOpen[i];
+            return (
+              <div key={f.q} style={{ borderTop: "1px solid var(--color-surface-border)" }}>
+                <button type="button" aria-expanded={isOpen} onClick={() => setFaqOpen((s) => ({ ...s, [i]: !s[i] }))}
+                  style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, padding: "14px 0", background: "none", border: "none", cursor: "pointer", fontFamily: SANS, fontSize: 15, fontWeight: 600, color: "#f3f4f6", textAlign: "left" }}>
+                  <span>{f.q}</span>
+                  <span aria-hidden style={{ color: "#8b95a5", fontSize: 18, lineHeight: 1, flexShrink: 0 }}>{isOpen ? "–" : "+"}</span>
+                </button>
+                {isOpen && <div style={{ padding: "0 32px 16px 0", fontSize: 14, lineHeight: 1.6, color: "#9ca3af" }}>{f.a}</div>}
+              </div>
+            );
+          })}
+          <div style={{ padding: "4px 0 14px", fontSize: 12, color: "#6b7280", borderTop: "1px solid var(--color-surface-border)" }}>
+            Answers are worked out from the statements above and describe past results only.
+          </div>
         </div>
       )}
     </section>

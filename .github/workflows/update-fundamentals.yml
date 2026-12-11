@@ -60,6 +60,19 @@ jobs:
           fi
           python scripts/update_financials.py $ARGS
 
+      - name: Build the segment revenue mix
+        continue-on-error: true
+        env:
+          # Optional: without this secret the previous segments.json is kept.
+          BHARAT_API_KEY: ${{ secrets.BHARAT_API_KEY }}
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/segments.json" -o /tmp/previous_segments.json || echo "No previous segments yet"
+          ARGS="--symbols-from /tmp/fundamentals.json --out /tmp/segments.json"
+          if [ -s /tmp/previous_segments.json ]; then
+            ARGS="$ARGS --previous /tmp/previous_segments.json"
+          fi
+          python scripts/update_segments.py $ARGS
+
       - name: Check the snapshot
         run: |
           if [ ! -s /tmp/fundamentals.json ]; then
@@ -91,6 +104,14 @@ jobs:
           elif [ -s /tmp/previous_financials.json ] && python -c "import json; json.load(open('/tmp/previous_financials.json'))"; then
             cp /tmp/previous_financials.json financials.json
             git add financials.json
+          fi
+          # Same rule for the segment revenue mix.
+          if [ -s /tmp/segments.json ]; then
+            cp /tmp/segments.json segments.json
+            git add segments.json
+          elif [ -s /tmp/previous_segments.json ] && python -c "import json; json.load(open('/tmp/previous_segments.json'))"; then
+            cp /tmp/previous_segments.json segments.json
+            git add segments.json
           fi
           git commit -m "Update fundamentals snapshot"
           git push --force origin data-new:data
