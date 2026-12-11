@@ -71,7 +71,7 @@ jobs:
           if [ -s /tmp/previous_segments.json ]; then
             ARGS="$ARGS --previous /tmp/previous_segments.json"
           fi
-          python scripts/update_segments.py $ARGS
+          python scripts/update_segments.py $ARGS --max-calls 200
 
       - name: Check the snapshot
         run: |
