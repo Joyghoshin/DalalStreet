@@ -71,7 +71,13 @@ jobs:
           if [ -s /tmp/previous_segments.json ]; then
             ARGS="$ARGS --previous /tmp/previous_segments.json"
           fi
-          python scripts/update_segments.py $ARGS --max-calls 200
+          python scripts/update_segments.py $ARGS
+
+      - name: Build the peer comparison
+        continue-on-error: true
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/peers.json" -o /tmp/previous_peers.json || echo "No previous peers yet"
+          python scripts/update_peers.py --fundamentals /tmp/fundamentals.json --history /tmp/metric_history.json --financials /tmp/financials.json --out /tmp/peers.json
 
       - name: Check the snapshot
         run: |
@@ -112,6 +118,14 @@ jobs:
           elif [ -s /tmp/previous_segments.json ] && python -c "import json; json.load(open('/tmp/previous_segments.json'))"; then
             cp /tmp/previous_segments.json segments.json
             git add segments.json
+          fi
+          # Same rule for the peer comparison.
+          if [ -s /tmp/peers.json ]; then
+            cp /tmp/peers.json peers.json
+            git add peers.json
+          elif [ -s /tmp/previous_peers.json ] && python -c "import json; json.load(open('/tmp/previous_peers.json'))"; then
+            cp /tmp/previous_peers.json peers.json
+            git add peers.json
           fi
           git commit -m "Update fundamentals snapshot"
           git push --force origin data-new:data
