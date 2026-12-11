@@ -48,6 +48,8 @@ EXTRA_SYMBOLS = [
     "DIXON", "KALYANKJIL", "BSE", "CDSL", "ANGELONE", "TATAELXSI", "LTTS", "OFSS", "NTPCGREEN",
     "WAAREEENER", "PREMIERENE", "ACMESOLAR", "TATATECH", "INOXWIND", "BHEL", "IDEA", "GODREJPROP",
     "OBEROIRLTY", "PHOENIXLTD", "UNOMINDA", "SONACOMS", "BOSCHLTD", "MRF", "BALKRISIND", "CUMMINSIND",
+    # Telecom peers (Bharti Airtel and Vodafone Idea were tracked, their smaller peers were not)
+    "BHARTIHEXA", "TATACOMM", "TTML", "HATHWAY", "INDUSTOWER",
 ]
 
 # NSE_OVERRIDES from backend/app/services/data_fetcher.py
