@@ -86,6 +86,19 @@ jobs:
           curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/peers.json" -o /tmp/previous_peers.json || echo "No previous peers yet"
           python scripts/update_peers.py --fundamentals /tmp/fundamentals.json --history /tmp/metric_history.json --financials /tmp/financials.json --out /tmp/peers.json
 
+      - name: Fetch shareholding patterns
+        continue-on-error: true
+        env:
+          # Optional: without this secret the previous shareholding.json is kept.
+          INDIANAPI_KEY: ${{ secrets.INDIANAPI_KEY }}
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/shareholding.json" -o /tmp/previous_shareholding.json || echo "No previous shareholding yet"
+          ARGS="--symbols-from /tmp/fundamentals.json --out /tmp/shareholding.json --max-calls 25"
+          if [ -s /tmp/previous_shareholding.json ]; then
+            ARGS="$ARGS --previous /tmp/previous_shareholding.json"
+          fi
+          python scripts/update_shareholding.py $ARGS
+
       - name: Check the snapshot
         run: |
           if [ ! -s /tmp/fundamentals.json ]; then
@@ -133,6 +146,13 @@ jobs:
           elif [ -s /tmp/previous_peers.json ] && python -c "import json; json.load(open('/tmp/previous_peers.json'))"; then
             cp /tmp/previous_peers.json peers.json
             git add peers.json
+          fi
+          if [ -s /tmp/shareholding.json ]; then
+            cp /tmp/shareholding.json shareholding.json
+            git add shareholding.json
+          elif [ -s /tmp/previous_shareholding.json ] && python -c "import json; json.load(open('/tmp/previous_shareholding.json'))"; then
+            cp /tmp/previous_shareholding.json shareholding.json
+            git add shareholding.json
           fi
           git commit -m "Update fundamentals snapshot"
           git push --force origin data-new:data
