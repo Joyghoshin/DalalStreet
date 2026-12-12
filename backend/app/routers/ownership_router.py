@@ -123,6 +123,18 @@ def clean_entry(entry):
     return quarters[:MAX_QUARTERS], holders[:MAX_HOLDERS]
 
 
+def clean_labels(entry):
+    """Optional display names for the dii / public groups (e.g. 'MF / Insurance' when the source has no DII split)."""
+    raw = entry.get("labels") if isinstance(entry, dict) else None
+    out = {}
+    if isinstance(raw, dict):
+        for k in ("dii", "public"):
+            v = raw.get(k)
+            if isinstance(v, str) and 0 < len(v.strip()) <= 24:
+                out[k] = v.strip()
+    return out
+
+
 @router.get("/{symbol}/ownership")
 def get_ownership(symbol: str):
     sym = symbol.upper().strip()
@@ -137,4 +149,4 @@ def get_ownership(symbol: str):
         return empty
     fetched = entry.get("fetched") if isinstance(entry, dict) else None
     return {"symbol": sym, "available": True, "as_of": fetched if isinstance(fetched, str) else None,
-            "quarters": quarters, "holders": holders}
+            "quarters": quarters, "holders": holders, "labels": clean_labels(entry)}

@@ -21,6 +21,7 @@ interface Ownership {
   asOf: string | null;
   quarters: Quarter[]; // newest first
   holders: Holder[];
+  labels: Partial<Record<GroupKey, string>>;
 }
 
 // Checked for the dark card. Public is a neutral grey on purpose: it is the "everyone else" slice.
@@ -31,7 +32,6 @@ const GROUPS: { key: GroupKey; label: string; color: string }[] = [
   { key: "dii", label: "MF + DII", color: "#d9824a" },
   { key: "public", label: "Public + others", color: "#8b95a5" },
 ];
-const MAX_SUPPORTED = 24;
 
 function isNum(n: unknown): n is number {
   return typeof n === "number" && Number.isFinite(n);
@@ -64,7 +64,14 @@ function parse(raw: unknown): Ownership | null {
     if (!o || typeof o.name !== "string" || !isNum(o.pct)) continue;
     holders.push({ name: o.name, category: typeof o.category === "string" ? o.category : "OTHER", pct: o.pct });
   }
-  return { asOf: typeof r.as_of === "string" ? r.as_of : null, quarters, holders };
+  const labels: Partial<Record<GroupKey, string>> = {};
+  if (r.labels && typeof r.labels === "object") {
+    const l = r.labels as Record<string, unknown>;
+    for (const k of ["dii", "public"] as const) {
+      if (typeof l[k] === "string" && l[k] && (l[k] as string).length <= 24) labels[k] = l[k] as string;
+    }
+  }
+  return { asOf: typeof r.as_of === "string" ? r.as_of : null, quarters, holders, labels };
 }
 
 const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
@@ -86,8 +93,8 @@ const R = 70;
 const STROKE = 28;
 const C = 2 * Math.PI * R;
 
-function Donut({ q }: { q: Quarter }): React.JSX.Element {
-  const parts = GROUPS.map((g) => ({ ...g, v: q[g.key] ?? 0 }));
+function Donut({ q, groups }: { q: Quarter; groups: typeof GROUPS }): React.JSX.Element {
+  const parts = groups.map((g) => ({ ...g, v: q[g.key] ?? 0 }));
   const total = parts.reduce((s, p) => s + p.v, 0) || 1;
   let offset = 0;
   return (
@@ -138,6 +145,7 @@ export default function StockOwnership({ symbol }: { symbol: string }): React.JS
 
   const latest = data?.quarters[0];
   const cols = useMemo(() => data?.quarters ?? [], [data]);
+  const groups = useMemo(() => GROUPS.map((g) => ({ ...g, label: data?.labels[g.key] ?? g.label })), [data]);
 
   const card: React.CSSProperties = {
     background: "var(--color-surface-elevated)", border: "1px solid var(--color-surface-border)", borderRadius: 14,
@@ -164,10 +172,10 @@ export default function StockOwnership({ symbol }: { symbol: string }): React.JS
             <div style={{ ...card, padding: 20, flex: "0 1 300px", minWidth: 240, display: "flex", flexDirection: "column", gap: 16 }}>
               <div style={eyebrow}>{qFull(latest.end)} QUARTER</div>
               <div style={{ display: "flex", justifyContent: "center" }}>
-                <Donut q={latest} />
+                <Donut q={latest} groups={groups} />
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                {GROUPS.map((g) => (
+                {groups.map((g) => (
                   <div key={g.key} style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 14 }}>
                     <span aria-hidden style={{ width: 12, height: 12, borderRadius: 3, background: g.color, flex: "none" }} />
                     <span style={{ color: "#d1d5db", flex: 1 }}>{g.label}</span>
@@ -179,7 +187,7 @@ export default function StockOwnership({ symbol }: { symbol: string }): React.JS
 
             <div style={{ ...card, padding: 20, flex: "1 1 460px", minWidth: 0 }}>
               <div style={{ ...eyebrow, marginBottom: 14 }}>
-                TREND · {cols.length} QUARTERS (OF {MAX_SUPPORTED} SUPPORTED)
+                TREND · {cols.length} {cols.length === 1 ? "QUARTER" : "QUARTERS"}
               </div>
               <div style={{ overflowX: "auto", border: "1px solid var(--color-surface-border)", borderRadius: 10 }}>
                 <table style={{ borderCollapse: "collapse", width: "100%", minWidth: Math.min(cols.length, 6) * 86 + 130 }}>
@@ -197,7 +205,7 @@ export default function StockOwnership({ symbol }: { symbol: string }): React.JS
                     </tr>
                   </thead>
                   <tbody>
-                    {GROUPS.map((g) => (
+                    {groups.map((g) => (
                       <tr key={g.key}>
                         <td style={{
                           position: "sticky", left: 0, zIndex: 1, padding: "12px 14px", fontSize: 13, color: g.color, whiteSpace: "nowrap",
