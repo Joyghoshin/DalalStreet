@@ -1,0 +1,158 @@
+name: Update Fundamentals Snapshot
+
+on:
+  schedule:
+    - cron: "30 11 * * 1-5"  # 17:00 IST on weekdays
+  workflow_dispatch:
+    inputs:
+      fetch_segments:
+        description: "Also fetch segment revenue from the BharatStock API (uses up to 60 of its daily calls)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fundamentals
+  cancel-in-progress: false
+
+jobs:
+  update-fundamentals:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install yfinance==1.5.2
+
+      - name: Download the previous snapshot (optional)
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/fundamentals.json" -o /tmp/previous.json || echo "No previous snapshot yet"
+
+      - name: Run fundamentals update
+        run: |
+          ARGS="--out /tmp/fundamentals.json"
+          if [ -s /tmp/previous.json ] && python scripts/update_fundamentals.py --help | grep -q -- "--previous"; then
+            ARGS="$ARGS --previous /tmp/previous.json"
+          fi
+          python scripts/update_fundamentals.py $ARGS
+
+      - name: Build the metric history (mini-charts)
+        continue-on-error: true
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/metric_history.json" -o /tmp/previous_history.json || echo "No previous history yet"
+          python scripts/update_metric_history.py --symbols-from /tmp/fundamentals.json --out /tmp/metric_history.json
+
+      - name: Build the financial statements
+        continue-on-error: true
+        env:
+          # Optional: without this secret the indianapi.in fallback is simply skipped.
+          INDIANAPI_KEY: ${{ secrets.INDIANAPI_KEY }}
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/financials.json" -o /tmp/previous_financials.json || echo "No previous financials yet"
+          ARGS="--symbols-from /tmp/fundamentals.json --out /tmp/financials.json"
+          if [ -s /tmp/previous_financials.json ]; then
+            ARGS="$ARGS --previous /tmp/previous_financials.json"
+          fi
+          python scripts/update_financials.py $ARGS
+
+      - name: Build the segment revenue mix
+        # The nightly run always does this. A hand-started run only does it when the box is ticked.
+        if: github.event_name != 'workflow_dispatch' || inputs.fetch_segments
+        continue-on-error: true
+        env:
+          # Optional: without this secret the previous segments.json is kept.
+          BHARAT_API_KEY: ${{ secrets.BHARAT_API_KEY }}
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/segments.json" -o /tmp/previous_segments.json || echo "No previous segments yet"
+          ARGS="--symbols-from /tmp/fundamentals.json --out /tmp/segments.json"
+          if [ -s /tmp/previous_segments.json ]; then
+            ARGS="$ARGS --previous /tmp/previous_segments.json"
+          fi
+          python scripts/update_segments.py $ARGS
+
+      - name: Build the peer comparison
+        continue-on-error: true
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/peers.json" -o /tmp/previous_peers.json || echo "No previous peers yet"
+          python scripts/update_peers.py --fundamentals /tmp/fundamentals.json --history /tmp/metric_history.json --financials /tmp/financials.json --out /tmp/peers.json
+
+      - name: Fetch shareholding patterns
+        continue-on-error: true
+        env:
+          # Optional: without this secret the previous shareholding.json is kept.
+          INDIANAPI_KEY: ${{ secrets.INDIANAPI_KEY }}
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/shareholding.json" -o /tmp/previous_shareholding.json || echo "No previous shareholding yet"
+          ARGS="--symbols-from /tmp/fundamentals.json --out /tmp/shareholding.json --max-calls 25"
+          if [ -s /tmp/previous_shareholding.json ]; then
+            ARGS="$ARGS --previous /tmp/previous_shareholding.json"
+          fi
+          python scripts/update_shareholding.py $ARGS
+
+      - name: Check the snapshot
+        run: |
+          if [ ! -s /tmp/fundamentals.json ]; then
+            echo "The script did not produce /tmp/fundamentals.json"
+            exit 1
+          fi
+          python -c "import json; d=json.load(open('/tmp/fundamentals.json')); print('symbols:', len(d.get('symbols', {})), 'failed:', len(d.get('failed', [])))"
+
+      - name: Publish to the data branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan data-new
+          git rm -rf . --quiet
+          cp /tmp/fundamentals.json fundamentals.json
+          git add fundamentals.json
+          # Keep the newest history; if today's build failed, keep yesterday's rather than losing it.
+          if [ -s /tmp/metric_history.json ]; then
+            cp /tmp/metric_history.json metric_history.json
+            git add metric_history.json
+          elif [ -s /tmp/previous_history.json ] && python -c "import json; json.load(open('/tmp/previous_history.json'))"; then
+            cp /tmp/previous_history.json metric_history.json
+            git add metric_history.json
+          fi
+          # Same rule for the financial statements: today's file, else yesterday's.
+          if [ -s /tmp/financials.json ]; then
+            cp /tmp/financials.json financials.json
+            git add financials.json
+          elif [ -s /tmp/previous_financials.json ] && python -c "import json; json.load(open('/tmp/previous_financials.json'))"; then
+            cp /tmp/previous_financials.json financials.json
+            git add financials.json
+          fi
+          # Same rule for the segment revenue mix.
+          if [ -s /tmp/segments.json ]; then
+            cp /tmp/segments.json segments.json
+            git add segments.json
+          elif [ -s /tmp/previous_segments.json ] && python -c "import json; json.load(open('/tmp/previous_segments.json'))"; then
+            cp /tmp/previous_segments.json segments.json
+            git add segments.json
+          fi
+          # Same rule for the peer comparison.
+          if [ -s /tmp/peers.json ]; then
+            cp /tmp/peers.json peers.json
+            git add peers.json
+          elif [ -s /tmp/previous_peers.json ] && python -c "import json; json.load(open('/tmp/previous_peers.json'))"; then
+            cp /tmp/previous_peers.json peers.json
+            git add peers.json
+          fi
+          if [ -s /tmp/shareholding.json ]; then
+            cp /tmp/shareholding.json shareholding.json
+            git add shareholding.json
+          elif [ -s /tmp/previous_shareholding.json ] && python -c "import json; json.load(open('/tmp/previous_shareholding.json'))"; then
+            cp /tmp/previous_shareholding.json shareholding.json
+            git add shareholding.json
+          fi
+          git commit -m "Update fundamentals snapshot"
+          git push --force origin data-new:data
