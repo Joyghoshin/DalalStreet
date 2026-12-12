@@ -13,6 +13,7 @@ from app.routers import financials_router
 from app.routers import segments_router
 from app.routers import peers_router
 from app.routers import ownership_router
+from app.routers import earnings_router
 from app.services.data_fetcher import warm_cache
 from app.services import usage_tracker
 from app.routers.market import DEFAULT_WATCHLIST, INDICES
@@ -71,6 +72,7 @@ app.include_router(financials_router.router)  # /api/stock/{symbol}/financials
 app.include_router(segments_router.router)  # /api/stock/{symbol}/segments
 app.include_router(peers_router.router)  # /api/stock/{symbol}/peers
 app.include_router(ownership_router.router)  # /api/stock/{symbol}/ownership
+app.include_router(earnings_router.router)  # /api/stock/{symbol}/earnings
 
 @app.get("/")
 def root():

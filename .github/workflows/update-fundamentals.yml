@@ -99,6 +99,16 @@ jobs:
           fi
           python scripts/update_shareholding.py $ARGS
 
+      - name: Build earnings history
+        continue-on-error: true
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/earnings.json" -o /tmp/previous_earnings.json || echo "No previous earnings yet"
+          ARGS="--symbols-from /tmp/fundamentals.json --financials /tmp/financials.json --out /tmp/earnings.json --max-stocks 70"
+          if [ -s /tmp/previous_earnings.json ]; then
+            ARGS="$ARGS --previous /tmp/previous_earnings.json"
+          fi
+          python scripts/update_earnings.py $ARGS
+
       - name: Check the snapshot
         run: |
           if [ ! -s /tmp/fundamentals.json ]; then
@@ -153,6 +163,13 @@ jobs:
           elif [ -s /tmp/previous_shareholding.json ] && python -c "import json; json.load(open('/tmp/previous_shareholding.json'))"; then
             cp /tmp/previous_shareholding.json shareholding.json
             git add shareholding.json
+          fi
+          if [ -s /tmp/earnings.json ]; then
+            cp /tmp/earnings.json earnings.json
+            git add earnings.json
+          elif [ -s /tmp/previous_earnings.json ] && python -c "import json; json.load(open('/tmp/previous_earnings.json'))"; then
+            cp /tmp/previous_earnings.json earnings.json
+            git add earnings.json
           fi
           git commit -m "Update fundamentals snapshot"
           git push --force origin data-new:data
