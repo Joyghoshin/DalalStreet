@@ -481,6 +481,27 @@ def compute_sector_medians(members: dict) -> dict:
     return out
 
 
+def one_year_change(close):
+    """Price change over the last year as a fraction (0.12 = +12%), from the daily closes already downloaded.
+    Uses the last close on or before the date one year before the newest close; None when there is less than
+    a year of history or the prices are not usable."""
+    try:
+        s = close.dropna()
+        if len(s) < 200:
+            return None
+        end = s.index[-1]
+        start = end - pd.DateOffset(years=1)
+        older = s[s.index <= start]
+        if older.empty or (start - older.index[-1]).days > 10:
+            return None
+        a, b = float(older.iloc[-1]), float(s.iloc[-1])
+        if not (math.isfinite(a) and math.isfinite(b)) or a <= 0:
+            return None
+        return round(b / a - 1, 6)
+    except Exception:
+        return None
+
+
 def fetch_symbol(yf, symbol: str) -> dict:
     """Try the NSE ticker first, then BSE.
 
@@ -490,6 +511,7 @@ def fetch_symbol(yf, symbol: str) -> dict:
         t = yf.Ticker(f"{symbol}{suffix}")
         result = {}
         info = None
+        close = None
         try:
             info = t.info
         except Exception as e:
@@ -515,6 +537,9 @@ def fetch_symbol(yf, symbol: str) -> dict:
             print(f"  {symbol}{suffix} statements: {e}", file=sys.stderr)
         try:
             extras = build_extras(info, mixed_currency=mixed)
+            chg = one_year_change(close) if close is not None else None
+            if chg is not None:
+                extras["priceChange1y"] = chg
             if extras:
                 result["_extras"] = extras
         except Exception as e:

@@ -83,7 +83,9 @@ def build(fundamentals, history, financials):
         if mcap is None:
             continue
         extras = (history.get(sym) or {}).get("_extras") if isinstance(history.get(sym), dict) else None
-        chg = num((extras or {}).get("fiftyTwoWeekChange"))
+        chg = num((extras or {}).get("priceChange1y"))
+        if chg is None:
+            chg = num((extras or {}).get("fiftyTwoWeekChange"))
         roe = num(info.get("returnOnEquity"))
         out[sym] = {
             "name": text(info.get("longName")) or text(info.get("shortName")) or sym,
