@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "30 11 * * 1-5"  # 17:00 IST on weekdays
   workflow_dispatch:
+    inputs:
+      fetch_segments:
+        description: "Also fetch segment revenue from the BharatStock API (uses up to 60 of its daily calls)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -61,6 +66,8 @@ jobs:
           python scripts/update_financials.py $ARGS
 
       - name: Build the segment revenue mix
+        # The nightly run always does this. A hand-started run only does it when the box is ticked.
+        if: github.event_name != 'workflow_dispatch' || inputs.fetch_segments
         continue-on-error: true
         env:
           # Optional: without this secret the previous segments.json is kept.

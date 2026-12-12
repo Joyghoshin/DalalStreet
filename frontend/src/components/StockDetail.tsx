@@ -14,6 +14,7 @@ import StockTechnicals from "./StockTechnicals";
 import StockFinancials from "./StockFinancials";
 import StockRevenueMix from "./StockRevenueMix";
 import StockPeers from "./StockPeers";
+import StockOwnership from "./StockOwnership";
 import StockJumpBar, { AiToolkitPlaceholder } from "./StockShortcuts";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
@@ -149,6 +150,36 @@ export default function StockDetail() {
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const isNarrow = useMediaQuery("(max-width: 899px)");
+  const barRef = useRef<HTMLDivElement>(null);
+  const heroRef = useRef<HTMLDivElement>(null);
+  const [stickyH, setStickyH] = useState(96); // height of the frozen top bar, measured below
+  const [heroGone, setHeroGone] = useState(false); // true once the big price has scrolled under the bar
+
+  useEffect(() => {
+    const el = barRef.current;
+    if (!el) return;
+    const measure = () => setStickyH(Math.ceil(el.getBoundingClientRect().height));
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const hasOverview = overview !== null;
+  useEffect(() => {
+    const el = heroRef.current;
+    if (!hasOverview || !el || typeof IntersectionObserver === "undefined") {
+      setHeroGone(false);
+      return;
+    }
+    const io = new IntersectionObserver(
+      ([entry]) => setHeroGone(!entry.isIntersecting && entry.boundingClientRect.top < stickyH),
+      { rootMargin: `-${stickyH}px 0px 0px 0px` }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [hasOverview, stickyH]);
 
   const fetchOverview = async (sym: string) => {
     const s = sym.toUpperCase().trim();
@@ -199,61 +230,119 @@ export default function StockDetail() {
         minHeight: 520,
       }}
     >
-      {/* Search header */}
+      {/* Frozen top bar: brand, the stock in view (once its big price has scrolled away), search, and the ticker */}
       <div
+        ref={barRef}
         style={{
-          padding: 16,
+          position: "sticky",
+          top: 0,
+          zIndex: 40,
+          background: "var(--color-surface-card)",
           borderBottom: "1px solid var(--color-surface-border)",
-          background: "var(--color-surface-elevated)",
         }}
       >
-        <form onSubmit={handleSubmit} style={{ display: "flex", gap: 8, maxWidth: 420 }}>
-          <input
-            ref={inputRef}
-            type="text"
-            value={symbol}
-            onChange={(e) => setSymbol(e.target.value.toUpperCase())}
-            placeholder="Search NSE symbol (e.g. RELIANCE, TCS, INFY)"
-            style={{
-              flex: 1,
-              minWidth: 0,
-              padding: "10px 14px",
-              fontSize: 14,
-              fontFamily: SANS,
-              background: "var(--color-surface)",
-              border: "1px solid var(--color-surface-border)",
-              borderRadius: 8,
-              color: "#fff",
-              outline: "none",
-            }}
-            autoFocus
-          />
-          <button
-            type="submit"
-            disabled={loading || !symbol.trim()}
-            style={{
-              padding: "10px 20px",
-              borderRadius: 8,
-              border: "none",
-              cursor: loading || !symbol.trim() ? "not-allowed" : "pointer",
-              fontSize: 14,
-              fontWeight: 600,
-              fontFamily: SANS,
-              background: loading || !symbol.trim() ? "#374151" : "var(--color-accent)",
-              color: "#fff",
-            }}
-          >
-            {loading ? "Loading…" : "Load"}
-          </button>
-        </form>
-      </div>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: isNarrow ? 10 : 20,
+            flexWrap: "wrap",
+            padding: isNarrow ? "10px 16px" : "10px 28px",
+            background: "var(--color-surface-elevated)",
+            borderBottom: "1px solid var(--color-surface-border)",
+          }}
+        >
+          <div style={{ fontSize: isNarrow ? 16 : 18, fontWeight: 800, color: "#fff", letterSpacing: "-0.01em", whiteSpace: "nowrap" }}>
+            DalalStreet<span style={{ color: "var(--color-accent)" }}>-</span>AI
+          </div>
 
-      <StockTicker
-        onSelect={(sym) => {
-          setSymbol(sym);
-          fetchOverview(sym);
-        }}
-      />
+          {overview && heroGone && (
+            <div
+              style={{
+                display: "flex",
+                alignItems: "baseline",
+                gap: 12,
+                minWidth: 0,
+                flex: "1 1 0",
+                justifyContent: isNarrow ? "flex-end" : "flex-start",
+              }}
+            >
+              {/* On a phone only the price and change show, so the bar keeps the same height */}
+              {!isNarrow && (
+                <>
+                  <span
+                    title={overview.company_name || overview.symbol}
+                    style={{ fontSize: 15, fontWeight: 700, color: "#fff", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}
+                  >
+                    {overview.company_name || overview.symbol}
+                  </span>
+                  <span style={{ fontSize: 12, color: "#8b95a5", whiteSpace: "nowrap" }}>{overview.symbol}</span>
+                </>
+              )}
+              <span style={{ fontSize: 16, fontWeight: 700, color: "#fff", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
+                {isNum(overview.price) ? formatINR(overview.price) : "—"}
+              </span>
+              <span style={{ fontSize: 13, fontWeight: 600, color: changeColor, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
+                {isNum(overview.change) && isNum(overview.change_pct)
+                  ? isNarrow
+                    ? `${overview.change_pct >= 0 ? "+" : ""}${overview.change_pct.toFixed(2)}%`
+                    : formatChange(overview.change, overview.change_pct)
+                  : ""}
+              </span>
+            </div>
+          )}
+
+          <form
+            onSubmit={handleSubmit}
+            style={{ marginLeft: isNarrow ? 0 : "auto", display: "flex", gap: 8, flex: isNarrow ? "1 1 100%" : "0 1 380px", minWidth: 0 }}
+          >
+            <input
+              ref={inputRef}
+              type="text"
+              value={symbol}
+              onChange={(e) => setSymbol(e.target.value.toUpperCase())}
+              placeholder="Search NSE symbol (e.g. RELIANCE, TCS, INFY)"
+              style={{
+                flex: 1,
+                minWidth: 0,
+                padding: "8px 12px",
+                fontSize: 14,
+                fontFamily: SANS,
+                background: "var(--color-surface)",
+                border: "1px solid var(--color-surface-border)",
+                borderRadius: 8,
+                color: "#fff",
+                outline: "none",
+              }}
+              autoFocus
+            />
+            <button
+              type="submit"
+              disabled={loading || !symbol.trim()}
+              style={{
+                padding: "8px 18px",
+                borderRadius: 8,
+                border: "none",
+                cursor: loading || !symbol.trim() ? "not-allowed" : "pointer",
+                fontSize: 14,
+                fontWeight: 600,
+                fontFamily: SANS,
+                background: loading || !symbol.trim() ? "#374151" : "var(--color-accent)",
+                color: "#fff",
+              }}
+            >
+              {loading ? "Loading…" : "Load"}
+            </button>
+          </form>
+        </div>
+
+        <StockTicker
+          onSelect={(sym) => {
+            setSymbol(sym);
+            fetchOverview(sym);
+          }}
+        />
+      </div>
 
       {/* Content */}
       <div style={{ flex: 1, padding: isNarrow ? 16 : 28 }}>
@@ -340,7 +429,7 @@ export default function StockDetail() {
                   }}
                 >
                   <div style={{ minWidth: 0 }}>
-                    <div style={{ display: "flex", alignItems: "flex-end", gap: 20, flexWrap: "wrap" }}>
+                    <div ref={heroRef} style={{ display: "flex", alignItems: "flex-end", gap: 20, flexWrap: "wrap" }}>
                       <div>
                         <div
                           style={{
@@ -392,29 +481,32 @@ export default function StockDetail() {
 
                 <div style={{ display: "flex", flexDirection: "column", gap: 28 }}>
                   <StockPriceChart symbol={overview.symbol} />
-                  <div id="sec-key-metrics" style={{ scrollMarginTop: 16 }}>
+                  <div id="sec-key-metrics" style={{ scrollMarginTop: stickyH + 16 }}>
                     <StockKeyMetrics overview={overview} />
                   </div>
-                  <div id="sec-faqs" style={{ scrollMarginTop: 16 }}>
+                  <div id="sec-faqs" style={{ scrollMarginTop: stickyH + 16 }}>
                     <StockFaqs overview={overview} />
                   </div>
-                  <div id="sec-factors" style={{ scrollMarginTop: 16 }}>
+                  <div id="sec-factors" style={{ scrollMarginTop: stickyH + 16 }}>
                     <StockFactors symbol={overview.symbol} />
                   </div>
-                  <div id="sec-valuation" style={{ scrollMarginTop: 16 }}>
+                  <div id="sec-valuation" style={{ scrollMarginTop: stickyH + 16 }}>
                     <StockValuation overview={overview} />
                   </div>
-                  <div id="sec-technicals" style={{ scrollMarginTop: 16 }}>
+                  <div id="sec-technicals" style={{ scrollMarginTop: stickyH + 16 }}>
                     <StockTechnicals symbol={overview.symbol} />
                   </div>
-                  <div id="sec-financials" style={{ scrollMarginTop: 16 }}>
+                  <div id="sec-financials" style={{ scrollMarginTop: stickyH + 16 }}>
                     <StockFinancials symbol={overview.symbol} name={overview.company_name || overview.symbol} />
                   </div>
-                  <div id="sec-revenue-mix" style={{ scrollMarginTop: 16 }}>
+                  <div id="sec-revenue-mix" style={{ scrollMarginTop: stickyH + 16 }}>
                     <StockRevenueMix symbol={overview.symbol} />
                   </div>
-                  <div id="sec-peers" style={{ scrollMarginTop: 16 }}>
+                  <div id="sec-peers" style={{ scrollMarginTop: stickyH + 16 }}>
                     <StockPeers symbol={overview.symbol} />
+                  </div>
+                  <div id="sec-ownership" style={{ scrollMarginTop: stickyH + 16 }}>
+                    <StockOwnership symbol={overview.symbol} />
                   </div>
                 </div>
 
@@ -434,8 +526,8 @@ export default function StockDetail() {
                 style={{
                   // The news stays in view while the left column scrolls with the page.
                   position: isNarrow ? "static" : "sticky",
-                  top: 12,
-                  maxHeight: isNarrow ? "none" : "calc(100vh - 24px)",
+                  top: stickyH + 12,
+                  maxHeight: isNarrow ? "none" : `calc(100vh - ${stickyH + 24}px)`,
                   overflowY: isNarrow ? "visible" : "auto",
                   overscrollBehavior: "contain",
                 }}

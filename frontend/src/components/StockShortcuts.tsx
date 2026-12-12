@@ -66,7 +66,7 @@ const ITEMS: Item[] = [
   { label: "Financials", id: "sec-financials" },
   { label: "Revenue Mix", id: "sec-revenue-mix" },
   { label: "Sector Intelligence & Peers", id: "sec-peers" },
-  { label: "Ownership" },
+  { label: "Ownership", id: "sec-ownership" },
   { label: "Earnings History" },
   { label: "Events Timeline" },
   { label: "Documents" },
