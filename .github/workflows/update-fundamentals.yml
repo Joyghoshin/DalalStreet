@@ -103,7 +103,7 @@ jobs:
         continue-on-error: true
         run: |
           curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/earnings.json" -o /tmp/previous_earnings.json || echo "No previous earnings yet"
-          ARGS="--symbols-from /tmp/fundamentals.json --financials /tmp/financials.json --out /tmp/earnings.json --max-stocks 70"
+          ARGS="--symbols-from /tmp/fundamentals.json --financials /tmp/financials.json --out /tmp/earnings.json --log /tmp/earnings.log --max-stocks 70"
           if [ -s /tmp/previous_earnings.json ]; then
             ARGS="$ARGS --previous /tmp/previous_earnings.json"
           fi
@@ -170,6 +170,10 @@ jobs:
           elif [ -s /tmp/previous_earnings.json ] && python -c "import json; json.load(open('/tmp/previous_earnings.json'))"; then
             cp /tmp/previous_earnings.json earnings.json
             git add earnings.json
+          fi
+          if [ -s /tmp/earnings.log ]; then
+            cp /tmp/earnings.log earnings.log
+            git add earnings.log
           fi
           git commit -m "Update fundamentals snapshot"
           git push --force origin data-new:data

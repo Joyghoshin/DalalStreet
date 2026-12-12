@@ -199,6 +199,7 @@ def main(argv=None, fetcher=None, today=None) -> int:
     ap.add_argument("--previous")
     ap.add_argument("--max-stocks", type=int, default=70)
     ap.add_argument("--sleep", type=float, default=1.0)
+    ap.add_argument("--log", help="write a short diagnostics file (first errors, counts) here")
     args = ap.parse_args(argv)
 
     today = today or datetime.now(timezone.utc).date()
@@ -216,12 +217,15 @@ def main(argv=None, fetcher=None, today=None) -> int:
     todo.sort(key=lambda s: (s in result, result.get(s, {}).get("fetched", ""), s))
 
     done = failures = 0
+    errors = []
     for sym in todo[: max(args.max_stocks, 0)]:
         try:
             got = fetch(sym)
         except Exception as e:
             failures += 1
-            print(f"{sym}: Yahoo error ({str(e)[:80]})")
+            print(f"{sym}: Yahoo error ({type(e).__name__}: {str(e)[:200]})")
+            if len(errors) < 12:
+                errors.append(f"{sym}: {type(e).__name__}: {str(e)[:400]}")
             if failures >= STOP_AFTER_FAILURES:
                 print("Too many failures in a row: stopping (rate limit?); keeping previous data for the rest.")
                 break
@@ -243,6 +247,11 @@ def main(argv=None, fetcher=None, today=None) -> int:
         if entry.get("fetched") != today.isoformat():
             entry["rows"] = refresh_rows(entry["rows"], fins.get(sym))
 
+    if args.log:
+        with open(args.log, "w", encoding="utf-8") as f:
+            f.write(f"run {today.isoformat()}: tried {min(len(todo), max(args.max_stocks, 0))}, fetched {done}, "
+                    f"previous symbols {len(prev_syms)}, result symbols {len(result)}\n")
+            f.write("\n".join(errors) + ("\n" if errors else ""))
     if not result:
         print("No earnings data at all; not writing a file.", file=sys.stderr)
         return 1
