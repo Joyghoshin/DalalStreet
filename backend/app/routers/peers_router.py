@@ -30,7 +30,7 @@ FAIL_BACKOFF = 300
 MAX_BYTES = 25 * 1024 * 1024
 SYMBOL_RE = re.compile(r"^[A-Z0-9&\-]{1,20}$")
 MAX_PEERS = 8
-MIN_INDUSTRY = 4   # smaller industries fall back to the whole sector
+MIN_INDUSTRY = 3   # the stock plus at least two peers; a wider sector is never used as a stand-in
 METRICS = ("mcap", "pe", "pb", "dy", "roe", "roce", "chg")
 
 _snapshot: dict = {}
@@ -109,23 +109,22 @@ def _median(values):
 
 
 def build_peers(symbols: dict, sym: str):
-    """(group_kind, group_name, rows, medians) for sym, or None. rows[0] is the stock itself."""
+    """(group_kind, group_name, rows, medians) for sym, or None. rows[0] is the stock itself.
+    Peers are the largest stocks of the same industry. There is deliberately no fall-back to the sector: a whole
+    sector holds unrelated businesses, and no peers is better than wrong ones."""
     me = symbols.get(sym)
     me_row = _row(sym, me)
     if me_row is None:
         return None
-    industry, sector = _text(me.get("industry"), 80), _text(me.get("sector"), 80)
-    for kind, key, name, minimum in (("industry", "industry", industry, MIN_INDUSTRY), ("sector", "sector", sector, 2)):
-        if not name:
-            continue
-        members = [s for s, e in symbols.items() if isinstance(e, dict) and e.get(key) == name and _row(s, e)]
-        if len(members) >= minimum:
-            others = sorted((_row(s, symbols[s]) for s in members if s != sym), key=lambda r: -r["mcap"])[:MAX_PEERS]
-            if not others:
-                continue
-            medians = {m: _median([r[m] for r in others]) for m in METRICS}
-            return kind, name, [me_row] + others, medians
-    return None
+    industry = _text(me.get("industry"), 80)
+    if not industry:
+        return None
+    members = [s for s, e in symbols.items() if isinstance(e, dict) and e.get("industry") == industry and _row(s, e)]
+    if len(members) < MIN_INDUSTRY:
+        return None
+    others = sorted((_row(s, symbols[s]) for s in members if s != sym), key=lambda r: -r["mcap"])[:MAX_PEERS]
+    medians = {m: _median([r[m] for r in others]) for m in METRICS}
+    return "industry", industry, [me_row] + others, medians
 
 
 @router.get("/{symbol}/peers")

@@ -25,6 +25,13 @@ from datetime import datetime, timezone
 
 CRORE = 1e7
 
+# Yahoo's industry label is sometimes too broad or splits true peers apart. A stock listed here is compared only with
+# the others in its group: the group name replaces the industry in peers.json. Symbols not tracked are ignored.
+PEER_GROUPS = {
+    "New-age consumer internet": ["ETERNAL", "SWIGGY", "NYKAA", "PAYTM", "POLICYBZR", "NAUKRI", "INDIAMART", "IXIGO"],
+}
+GROUP_OF = {sym: name for name, syms in PEER_GROUPS.items() for sym in syms}
+
 
 def num(v):
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
@@ -90,7 +97,7 @@ def build(fundamentals, history, financials):
         out[sym] = {
             "name": text(info.get("longName")) or text(info.get("shortName")) or sym,
             "sector": text(info.get("sector")),
-            "industry": text(info.get("industry")),
+            "industry": GROUP_OF.get(sym) or text(info.get("industry")),
             "mcap": mcap,
             "pe": within(num(info.get("trailingPE")), 0, 1000, open_lo=True),
             "pb": within(num(info.get("priceToBook")), 0, 1000, open_lo=True),
