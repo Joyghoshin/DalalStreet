@@ -338,8 +338,13 @@ def main(argv=None, fetch=None, today=None, clock=time.time) -> int:
     if fetch is None:
         client = Nse(args.sleep)
         fetch = client.get
-    todo = sorted(syms, key=lambda s: (s in result, result.get(s, {}).get("fetched", ""), s))
-    todo = [s for s in todo if result.get(s, {}).get("fetched") != today.isoformat()]
+    def done_today(s):
+        events_ok = result.get(s, {}).get("fetched") == today.isoformat()
+        return events_ok and (not args.docs_out or docs.get(s, {}).get("fetched") == today.isoformat())
+
+    # stocks with no documents yet first (when documents are wanted), then the stalest events
+    todo = sorted(syms, key=lambda s: (bool(args.docs_out) and s in docs, s in result, result.get(s, {}).get("fetched", ""), s))
+    todo = [s for s in todo if not done_today(s)]
 
     start, deadline = clock(), clock() + args.max_minutes * 60
     done = fails = streak = 0
