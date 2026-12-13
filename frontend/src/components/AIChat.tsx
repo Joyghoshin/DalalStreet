@@ -21,7 +21,7 @@ const SUGGESTIONS = [
 export default function AIChat() {
   const [messages,    setMessages]    = useState<Message[]>([{
     role:    "assistant",
-    content: "Namaste! 🙏 I am DalalStreet AI — your Groq-powered market assistant.\n\nAsk me anything about your portfolio, NSE/BSE stocks, or market trends.",
+    content: "Namaste! 🙏 I am DalalStreet AI — your AI market assistant.\n\nAsk me anything about your portfolio, NSE/BSE stocks, or market trends.",
     time:    "",  // set client-side to avoid SSR hydration mismatch
   }]);
 
@@ -125,7 +125,7 @@ export default function AIChat() {
             background: "#8b5cf6", display: "inline-block",
             boxShadow: "0 0 6px #8b5cf6",
           }}/>
-          <span style={{ fontSize: 11, color: "#8b5cf6" }}>Groq llama-3.3</span>
+          <span style={{ fontSize: 11, color: "#8b5cf6" }}>DalalStreet AI</span>
         </div>
       </div>
 

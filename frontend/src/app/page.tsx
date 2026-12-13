@@ -72,7 +72,7 @@ export default function Dashboard() {
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
           <div className="hidden md:block" style={{ fontSize: 12, color: "#6b7280", fontFamily: "monospace" }}>
-            Powered by Groq · yfinance · NSE/BSE
+            Powered by AI · NSE/BSE market data
           </div>
           <LogoutButton />
         </div>
@@ -96,7 +96,7 @@ export default function Dashboard() {
 
         <div className="min-w-0" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <div style={{
-            display: "flex", gap: 4, flexWrap: "wrap",
+            display: "flex", gap: 4, flexWrap: "wrap", justifyContent: "center",
             background: "var(--color-surface-card)",
             border: "1px solid var(--color-surface-border)",
             borderRadius: 10, padding: 6,
