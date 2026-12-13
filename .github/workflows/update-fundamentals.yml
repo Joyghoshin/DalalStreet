@@ -98,7 +98,7 @@ jobs:
           INDIANAPI_KEY: ${{ secrets.INDIANAPI_KEY }}
         run: |
           curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/shareholding.json" -o /tmp/previous_shareholding.json || echo "No previous shareholding yet"
-          ARGS="--symbols-from /tmp/fundamentals.json --out /tmp/shareholding.json --max-calls 25"
+          ARGS="--symbols-from /tmp/fundamentals.json --out /tmp/shareholding.json --max-calls 60"
           if [ -s /tmp/previous_shareholding.json ]; then
             ARGS="$ARGS --previous /tmp/previous_shareholding.json"
           fi
