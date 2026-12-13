@@ -17,6 +17,8 @@ from app.routers import earnings_router
 from app.routers import events_router
 from app.routers import documents_router
 from app.routers import profile_router
+from app.routers import sector_router
+from app.routers.sector_router import NIFTY50
 from app.services.data_fetcher import warm_cache
 from app.services import usage_tracker
 from app.routers.market import DEFAULT_WATCHLIST, INDICES
@@ -60,7 +62,7 @@ async def add_process_time_header(request: Request, call_next):
 @app.on_event("startup")
 async def _warm_cache_on_startup():
     try:
-        warm_cache(DEFAULT_WATCHLIST, INDICES)
+        warm_cache(NIFTY50, INDICES)
     except Exception:
         pass
 
@@ -78,6 +80,7 @@ app.include_router(ownership_router.router)  # /api/stock/{symbol}/ownership
 app.include_router(earnings_router.router)  # /api/stock/{symbol}/earnings
 app.include_router(events_router.router)  # /api/stock/{symbol}/events
 app.include_router(documents_router.router)  # /api/stock/{symbol}/documents
+app.include_router(sector_router.router)  # /api/market/sector-indices, /api/market/nifty50
 app.include_router(profile_router.router)  # /api/stock/{symbol}/profile
 
 @app.get("/")

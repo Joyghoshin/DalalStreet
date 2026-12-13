@@ -138,6 +138,12 @@ jobs:
           fi
           python scripts/update_profile.py $ARGS
 
+      - name: Snapshot sector indices
+        continue-on-error: true
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/indices.json" -o /tmp/previous_indices.json || echo "No previous index snapshot yet"
+          python scripts/update_index_snapshot.py --out /tmp/indices.json
+
       - name: Check the snapshot
         run: |
           if [ ! -s /tmp/fundamentals.json ]; then
@@ -228,6 +234,13 @@ jobs:
           elif [ -s /tmp/previous_profile.json ] && python -c "import json; json.load(open('/tmp/previous_profile.json'))"; then
             cp /tmp/previous_profile.json profile.json
             git add profile.json
+          fi
+          if [ -s /tmp/indices.json ]; then
+            cp /tmp/indices.json indices.json
+            git add indices.json
+          elif [ -s /tmp/previous_indices.json ] && python -c "import json; json.load(open('/tmp/previous_indices.json'))"; then
+            cp /tmp/previous_indices.json indices.json
+            git add indices.json
           fi
           if [ -s /tmp/profile.log ]; then
             cp /tmp/profile.log profile.log

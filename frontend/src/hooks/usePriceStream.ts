@@ -44,7 +44,7 @@ export function usePriceStream(symbols: string[]) {
   useEffect(() => {
     if (!symbols.length) return;
     const symbolStr = symbols.join(",");
-    const url = `${API_BASE}/api/market/stream/prices?symbols=${symbolStr}`;
+    const url = `${API_BASE}/api/market/stream/prices?symbols=${encodeURIComponent(symbolStr)}`;
     const es = new EventSource(url);
 
     es.addEventListener("price_update", (event) => {
@@ -100,7 +100,7 @@ export async function fetchPrices(symbols: string[]): Promise<any[]> {
 
     promise = (async () => {
       try {
-        const res = await timedFetch(`${API_BASE}/api/market/price/${sym}`);
+        const res = await timedFetch(`${API_BASE}/api/market/price/${encodeURIComponent(sym)}`);
         if (!res.ok) return null;
         const data = await res.json();
         setCached(sym, data);

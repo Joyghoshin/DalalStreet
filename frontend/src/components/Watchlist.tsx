@@ -31,6 +31,17 @@ const POPULAR_NSE = [
   "VOLTAS","MUTHOOTFIN","PERSISTENT","COFORGE","MPHASIS","LTTS",
 ];
 
+// ── Nifty 50 (August 2026). The backend serves the live list; this is the fallback. ──
+const NIFTY50 = [
+  "ADANIENT","ADANIPORTS","APOLLOHOSP","ASIANPAINT","AXISBANK","BAJAJ-AUTO","BAJAJFINSV",
+  "BAJFINANCE","BEL","BHARTIARTL","CIPLA","COALINDIA","DRREDDY","EICHERMOT","ETERNAL",
+  "GRASIM","HCLTECH","HDFCBANK","HDFCLIFE","HINDALCO","HINDUNILVR","ICICIBANK","INDIGO",
+  "INFY","ITC","JIOFIN","JSWSTEEL","KOTAKBANK","LT","M&M","MARUTI","MAXHEALTH",
+  "NESTLEIND","NTPC","ONGC","POWERGRID","RELIANCE","SBILIFE","SBIN","SHRIRAMFIN",
+  "SUNPHARMA","TATACONSUM","TATASTEEL","TCS","TECHM","TITAN","TMPV","TRENT",
+  "ULTRACEMCO","WIPRO",
+];
+
 // ── TATAMOTORS post-demerger price fix ────────────────────────────────────────
 function fixPrice(stock: StockPrice): StockPrice {
   if (stock.symbol === "TATAMOTORS" && stock.price > 1000) {
@@ -189,9 +200,9 @@ function WatchTable({ children, empty }: {
     </div>
   );
   return (
-    <div style={{ overflowX: "auto" }}>
+    <div style={{ overflow: "auto", maxHeight: 480 }}>
       <table style={{ width: "100%", borderCollapse: "collapse" }}>
-        <thead>
+        <thead style={{ position: "sticky", top: 0, zIndex: 1, background: "var(--color-surface-card)" }}>
           <tr style={{ borderBottom: "1px solid var(--color-surface-border)" }}>
             {["Symbol","Price","Change","High","Low","Volume"].map((h, i) => (
               <th key={h} style={{
@@ -212,50 +223,41 @@ function WatchTable({ children, empty }: {
 export default function Watchlist() {
   const pricesMap = usePriceStore(s => s.prices);
 
-  // Default watchlist symbols (from SSE stream). Use cached fallback for fast loads
-  const [defSymbols, setDefSymbols] = useState<string[]>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem("ds_default_watchlist") || "null");
-      if (Array.isArray(saved) && saved.length > 0) return saved;
-    } catch {}
-    return POPULAR_NSE.slice(0, 12);
-  });
+  // Default watchlist = the Nifty 50. Starts from the built-in list, then takes the backend's current one.
+  const [defSymbols, setDefSymbols] = useState<string[]>(NIFTY50);
   const [loadingDefaults, setLoadingDefaults] = useState(false);
 
   useEffect(() => {
-    const keys = Object.keys(pricesMap);
-    if (keys.length > 0) {
-      setDefSymbols(prev => {
-        if (keys.length !== prev.length || !keys.every((k, i) => k === prev[i])) {
-          try { localStorage.setItem("ds_default_watchlist", JSON.stringify(keys)); } catch {}
-          return keys;
-        }
-        return prev;
-      });
-    }
-  }, [pricesMap]);
+    let alive = true;
+    fetch(`${API}/api/market/nifty50`)
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => {
+        if (!alive || !d || !Array.isArray(d.symbols)) return;
+        const list = d.symbols.filter((x: unknown) => typeof x === "string" && /^[A-Z0-9&-]{1,20}$/.test(x as string));
+        if (list.length >= 45) setDefSymbols(prev => (prev.join(",") === list.join(",") ? prev : list));
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
 
-  // Kick off SSE for the default symbols so prices populate quickly when available
+  // Live prices over SSE for the whole list
   usePriceStream(defSymbols);
 
-  // If backend REST is available but SSE not yet connected, fetch a one-time snapshot for the default list
+  // If the stream has not delivered anything after a few seconds, fall back to one REST snapshot
   const updatePrices = usePriceStore(s => s.updatePrices);
+  const haveAny = defSymbols.some(sym => !!pricesMap[sym]);
   useEffect(() => {
-    if (!defSymbols.length) return;
-    // If we already have any price for the defaults, no need to fetch
-    const hasData = defSymbols.some(sym => !!pricesMap[sym]);
-    if (hasData) return;
+    if (!defSymbols.length || haveAny) return;
     let alive = true;
-    async function fetchAll() {
+    const t = setTimeout(async () => {
       try {
         setLoadingDefaults(true);
         const results = await fetchDefaultPrices(defSymbols);
         if (alive && results.length) updatePrices(results as any);
       } catch {} finally { if (alive) setLoadingDefaults(false); }
-    }
-    fetchAll();
-    return () => { alive = false; };
-  }, [defSymbols.join(","), Object.keys(pricesMap).length, updatePrices]);
+    }, 6000);
+    return () => { alive = false; clearTimeout(t); };
+  }, [defSymbols.join(","), haveAny, updatePrices]);
 
   // Active tab
   const [tab, setTab] = useState<"default" | "mine">("default");
@@ -307,7 +309,7 @@ export default function Watchlist() {
     transition: "all 0.15s",
   });
 
-  const isLive = defSymbols.length > 0;
+  const isLive = haveAny;
 
   return (
     <div style={{
@@ -332,7 +334,7 @@ export default function Watchlist() {
           {/* Tab switcher */}
           <div style={{ display: "flex", gap: 4 }}>
             <button style={tabBtn("default")} onClick={() => setTab("default")}>
-              Default
+              Nifty 50
             </button>
             <button style={tabBtn("mine")} onClick={() => setTab("mine")}>
               My list
@@ -351,6 +353,7 @@ export default function Watchlist() {
         {/* Live indicator */}
         <span style={{ fontSize: 12, color: "var(--color-muted)",
           display: "flex", alignItems: "center", gap: 6 }}>
+          {tab === "default" && <span style={{ fontSize: 11, marginRight: 4 }}>{defSymbols.length} stocks</span>}
           {isLive ? (
             <>
               <span style={{ width: 8, height: 8, borderRadius: "50%",
@@ -451,7 +454,7 @@ export default function Watchlist() {
           {defSymbols.length === 0 ? (
             <tr><td colSpan={6} style={{ padding: "48px 16px", textAlign: "center", color: "var(--color-muted)", fontSize: 13 }}>Connecting to market data…</td></tr>
           ) : (
-            (Object.keys(pricesMap).length === 0 && loadingDefaults) ? (
+            (!haveAny && loadingDefaults) ? (
               defSymbols.slice(0, 6).map((s, i) => (
                 <tr key={`skel-${i}`} style={{ borderBottom: "1px solid var(--color-surface-border)" }}>
                   <td colSpan={6} style={{ padding: "10px 16px", color: "#4b5563", fontFamily: "monospace" }}>
