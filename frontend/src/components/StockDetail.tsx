@@ -17,6 +17,7 @@ import StockPeers from "./StockPeers";
 import StockOwnership from "./StockOwnership";
 import StockEarnings from "./StockEarnings";
 import StockEvents from "./StockEvents";
+import StockDocuments from "./StockDocuments";
 import StockJumpBar, { AiToolkitPlaceholder } from "./StockShortcuts";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
@@ -502,6 +503,9 @@ export default function StockDetail() {
                   </div>
                   <div id="sec-events" style={{ scrollMarginTop: stickyH + 16 }}>
                     <StockEvents symbol={overview.symbol} />
+                  </div>
+                  <div id="sec-documents" style={{ scrollMarginTop: stickyH + 16 }}>
+                    <StockDocuments symbol={overview.symbol} />
                   </div>
                 </div>
 

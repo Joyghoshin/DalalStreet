@@ -7,6 +7,14 @@ for each stock, from NSE's public JSON feeds (no key needed).
     python scripts/update_events.py --symbols-from /tmp/fundamentals.json --out /tmp/events.json \
         [--previous /tmp/previous_events.json] [--max-minutes 45] [--log /tmp/events.log]
 
+Documents (--docs-out): the same announcements also yield investor presentations and earnings-call documents
+(transcripts, audio/video recording links), and NSE's annual-reports list gives the annual reports:
+    {"symbols": {"COFORGE": {"fetched": "...", "ar_fetched": "...",
+        "annual": [{"label": "FY26", "date": "2026-08-02", "url": "..."}],
+        "presentations": [{"label": "Q2 FY27 deck", "date": "2026-10-23", "url": "..."}],
+        "calls": [{"label": "Q2 FY27 · Transcript", "kind": "transcript", "date": "...", "url": "..."}]}}}
+The annual-reports list is requested only when a stock has none yet or its copy is over 30 days old.
+
 Output:
     {"generated_utc": "...", "count": N, "symbols": {"COFORGE": {"fetched": "2026-12-13", "events": [
         {"ts": "2026-12-11 11:53", "type": "filings", "title": "...", "detail": "...", "url": "https://..."}, ...]}}}
@@ -39,6 +47,7 @@ FEEDS = {
     "ann": BASE + "/corporate-announcements?index=equities&symbol={s}",
     "ca": BASE + "/corporates-corporateActions?index=equities&symbol={s}",
     "pit": BASE + "/corporates-pit?index=equities&symbol={s}",
+    "ar": BASE + "/annual-reports?index=equities&symbol={s}",
 }
 MAX_ANN, MAX_CA, MAX_PIT = 80, 20, 25
 ANN_DAYS = 400
@@ -46,6 +55,11 @@ STOP_AFTER_FAILURES = 15
 GENERIC = {"general updates", "updates", "general"}
 ALLOWED_HOSTS = ("nsearchives.nseindia.in", "nsearchives.nseindia.com", "www.nseindia.com", "archives.nseindia.com")
 TYPES = ("results", "filings", "corporate_actions", "insider", "ratings")
+
+
+AR_DAYS = 30
+MAX_PRES, MAX_CALLS, MAX_AR = 30, 40, 20
+SKIP = object()          # "not requested this run" (different from None = "requested and failed")
 
 
 class Blocked(Exception):
@@ -194,6 +208,78 @@ def build_events(ann, ca, pit, today: date):
     return out
 
 
+def quarter_label(d: date):
+    """"SEP'26" (the quarter end) for a filing made 7-60 days after a quarter end, else None.
+    Quarter ends, not "Q2 FY27", so companies with a calendar-year financial year are labelled correctly too."""
+    y = d.year
+    for e in (date(y, 12, 31), date(y, 9, 30), date(y, 6, 30), date(y, 3, 31), date(y - 1, 12, 31)):
+        if 7 <= (d - e).days <= 60:
+            return f"{e.strftime('%b').upper()}'{e.year % 100:02d}"
+    return None
+
+
+def _nice(d: date):
+    return d.strftime("%d %b %y")
+
+
+def doc_kind(desc: str, text: str, url: str):
+    """('presentation' | 'transcript' | 'audio' | 'video' | 'recording' | None) for an announcement."""
+    dl, t = desc.lower(), f"{desc} {text}".lower()
+    if "press release" in dl or "fact sheet" in t:
+        return None
+    if dl == "investor presentation" or any(k in t for k in (
+            "investor presentation", "analyst presentation", "earnings presentation", "results presentation",
+            "about presentation", "analyst/investor presentation")):
+        return "presentation"
+    if "transcript" in t:
+        return "transcript"
+    if "recording" in t or "audio" in t or "video" in t:
+        u = url.lower()
+        if "audio" in t or "audio" in u:
+            return "audio"
+        if "video" in t or "video" in u:
+            return "video"
+        return "recording"
+    return None
+
+
+def build_call_docs(rows):
+    pres, calls, seen = [], [], set()
+    for r in rows:
+        d = _dt(r.get("sort_date") or r.get("an_dt"), ("%Y-%m-%d %H:%M:%S", "%d-%b-%Y %H:%M:%S"))
+        url = _url(r.get("attchmntFile"))
+        if d is None or not url or url in seen:
+            continue
+        kind = doc_kind(_s(r.get("desc"), 160), _s(r.get("attchmntText"), 240), url)
+        if kind is None:
+            continue
+        seen.add(url)
+        day, q = d.date(), quarter_label(d.date())
+        if kind == "presentation":
+            pres.append({"label": f"{q} deck" if q else f"Presentation · {_nice(day)}", "date": day.isoformat(), "url": url})
+        else:
+            name = {"transcript": "Transcript", "audio": "Audio recording", "video": "Video recording", "recording": "Recording"}[kind]
+            calls.append({"label": f"{q} · {name}" if q else f"{name} · {_nice(day)}", "kind": kind, "date": day.isoformat(), "url": url})
+    key = lambda x: x["date"]
+    return sorted(pres, key=key, reverse=True)[:MAX_PRES], sorted(calls, key=key, reverse=True)[:MAX_CALLS]
+
+
+def build_annual(rows):
+    best = {}
+    for r in rows:
+        url = _url(r.get("fileName"))
+        to_yr = _s(r.get("toYr"), 4)
+        if not url or not to_yr.isdigit():
+            continue
+        d = _dt(r.get("broadcast_dttm"), ("%d-%b-%Y %H:%M:%S",)) or _dt(r.get("disseminationDateTime"), ("%d-%b-%Y %H:%M:%S",))
+        item = {"year": int(to_yr), "label": f"FY{int(to_yr) % 100:02d}", "date": d.strftime("%Y-%m-%d") if d else "", "url": url}
+        old = best.get(item["label"])
+        if old is None or (old["url"].endswith(".zip") and not url.endswith(".zip")) or (
+                item["date"] > old["date"] and old["url"].endswith(".zip") == url.endswith(".zip")):
+            best[item["label"]] = item
+    return sorted(best.values(), key=lambda x: x["year"], reverse=True)[:MAX_AR]
+
+
 def merge(parts, prev_events):
     """New events per feed; a feed that failed keeps its previous events (matched by type)."""
     prev = prev_events or []
@@ -226,6 +312,8 @@ def main(argv=None, fetch=None, today=None, clock=time.time) -> int:
     ap.add_argument("--max-minutes", type=float, default=45)
     ap.add_argument("--sleep", type=float, default=2.0)
     ap.add_argument("--log")
+    ap.add_argument("--docs-out", help="also write documents.json (annual reports, presentations, call documents)")
+    ap.add_argument("--docs-previous")
     args = ap.parse_args(argv)
 
     today = today or datetime.now(timezone.utc).date()
@@ -236,6 +324,16 @@ def main(argv=None, fetch=None, today=None, clock=time.time) -> int:
     prev = load_json(args.previous) if args.previous else None
     prev_syms = prev.get("symbols") if isinstance(prev, dict) and isinstance(prev.get("symbols"), dict) else {}
     result = {s: e for s, e in prev_syms.items() if s in syms and isinstance(e, dict) and isinstance(e.get("events"), list)}
+
+    dprev = load_json(args.docs_previous) if args.docs_previous else None
+    dsyms = dprev.get("symbols") if isinstance(dprev, dict) and isinstance(dprev.get("symbols"), dict) else {}
+    docs = {s: e for s, e in dsyms.items() if s in syms and isinstance(e, dict)}
+
+    def need_ar(sym):
+        try:
+            return (today - date.fromisoformat(docs[sym]["ar_fetched"])).days >= AR_DAYS
+        except Exception:
+            return True
 
     if fetch is None:
         client = Nse(args.sleep)
@@ -252,7 +350,9 @@ def main(argv=None, fetch=None, today=None, clock=time.time) -> int:
             break
         parts = {}
         q = urllib.parse.quote(sym, safe="-")
-        for key in ("ann", "ca", "pit"):
+        want_ar = bool(args.docs_out) and need_ar(sym)
+        parts["ar"] = SKIP
+        for key in ("ann", "ca", "pit") + (("ar",) if want_ar else ()):
             try:
                 parts[key] = records(fetch(FEEDS[key].format(s=q)))
                 streak = 0
@@ -272,8 +372,18 @@ def main(argv=None, fetch=None, today=None, clock=time.time) -> int:
             continue
         built = build_events(parts["ann"], parts["ca"], parts["pit"], today)
         merged = merge(built, result.get(sym, {}).get("events"))
-        full = all(v is not None for v in parts.values())
+        full = all(parts[k] is not None for k in ("ann", "ca", "pit"))
         result[sym] = {"fetched": today.isoformat() if full else result.get(sym, {}).get("fetched", "1970-01-01"), "events": merged}
+        pd = docs.get(sym, {})
+        if parts["ann"] is not None:
+            pres, calls = build_call_docs(parts["ann"])
+        else:
+            pres, calls = pd.get("presentations", []), pd.get("calls", [])
+        ar_ok = parts["ar"] is not SKIP and parts["ar"] is not None
+        docs[sym] = {"fetched": today.isoformat() if parts["ann"] is not None else pd.get("fetched", "1970-01-01"),
+                     "ar_fetched": today.isoformat() if ar_ok else pd.get("ar_fetched", "1970-01-01"),
+                     "annual": build_annual(parts["ar"]) if ar_ok else pd.get("annual", []),
+                     "presentations": pres, "calls": calls}
         done += 1
         print(f"{sym}: {len(merged)} events" + ("" if full else " (partial)"))
 
@@ -288,6 +398,11 @@ def main(argv=None, fetch=None, today=None, clock=time.time) -> int:
     payload = {"generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "count": with_events, "symbols": result}
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump(payload, f, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    if args.docs_out and docs:
+        with_docs = sum(1 for e in docs.values() if e["annual"] or e["presentations"] or e["calls"])
+        with open(args.docs_out, "w", encoding="utf-8") as f:
+            json.dump({"generated_utc": payload["generated_utc"], "count": with_docs, "symbols": docs}, f,
+                      separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     print(f"Wrote {len(result)} symbols ({with_events} with events); {done} updated this run")
     return 0
 

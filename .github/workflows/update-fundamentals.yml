@@ -118,7 +118,11 @@ jobs:
         continue-on-error: true
         run: |
           curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/events.json" -o /tmp/previous_events.json || echo "No previous events yet"
-          ARGS="--symbols-from /tmp/fundamentals.json --out /tmp/events.json --log /tmp/events.log --max-minutes 45"
+          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/documents.json" -o /tmp/previous_documents.json || echo "No previous documents yet"
+          ARGS="--symbols-from /tmp/fundamentals.json --out /tmp/events.json --docs-out /tmp/documents.json --log /tmp/events.log --max-minutes 45"
+          if [ -s /tmp/previous_documents.json ]; then
+            ARGS="$ARGS --docs-previous /tmp/previous_documents.json"
+          fi
           if [ -s /tmp/previous_events.json ]; then
             ARGS="$ARGS --previous /tmp/previous_events.json"
           fi
@@ -196,6 +200,13 @@ jobs:
           elif [ -s /tmp/previous_events.json ] && python -c "import json; json.load(open('/tmp/previous_events.json'))"; then
             cp /tmp/previous_events.json events.json
             git add events.json
+          fi
+          if [ -s /tmp/documents.json ]; then
+            cp /tmp/documents.json documents.json
+            git add documents.json
+          elif [ -s /tmp/previous_documents.json ] && python -c "import json; json.load(open('/tmp/previous_documents.json'))"; then
+            cp /tmp/previous_documents.json documents.json
+            git add documents.json
           fi
           if [ -s /tmp/events.log ]; then
             cp /tmp/events.log events.log
