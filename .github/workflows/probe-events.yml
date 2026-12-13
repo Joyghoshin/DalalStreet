@@ -1,0 +1,28 @@
+name: Probe exchange feeds (one-off)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Probe BSE and NSE
+        run: python scripts/probe_events.py
+      - name: Save the result to the probe-output branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan probe-new
+          git rm -rf . --quiet
+          cp events_probe.txt result.txt 2>/dev/null || cp scripts/events_probe.txt result.txt 2>/dev/null || true
+          git add result.txt
+          git commit -m "Probe result"
+          git push --force origin probe-new:probe-output
