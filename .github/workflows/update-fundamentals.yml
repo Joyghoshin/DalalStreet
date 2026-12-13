@@ -65,6 +65,11 @@ jobs:
           fi
           python scripts/update_financials.py $ARGS
 
+      - name: Keep the previous segment data
+        # Always runs, so a hand-started run without the box ticked still carries segments.json forward.
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/segments.json" -o /tmp/previous_segments.json || echo "No previous segments yet"
+
       - name: Build the segment revenue mix
         # The nightly run always does this. A hand-started run only does it when the box is ticked.
         if: github.event_name != 'workflow_dispatch' || inputs.fetch_segments
