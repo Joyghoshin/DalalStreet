@@ -128,6 +128,16 @@ jobs:
           fi
           python scripts/update_events.py $ARGS
 
+      - name: Build company profiles
+        continue-on-error: true
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/profile.json" -o /tmp/previous_profile.json || echo "No previous profiles yet"
+          ARGS="--symbols-from /tmp/fundamentals.json --out /tmp/profile.json --log /tmp/profile.log --max-stocks 80"
+          if [ -s /tmp/previous_profile.json ]; then
+            ARGS="$ARGS --previous /tmp/previous_profile.json"
+          fi
+          python scripts/update_profile.py $ARGS
+
       - name: Check the snapshot
         run: |
           if [ ! -s /tmp/fundamentals.json ]; then
@@ -211,6 +221,17 @@ jobs:
           if [ -s /tmp/events.log ]; then
             cp /tmp/events.log events.log
             git add events.log
+          fi
+          if [ -s /tmp/profile.json ]; then
+            cp /tmp/profile.json profile.json
+            git add profile.json
+          elif [ -s /tmp/previous_profile.json ] && python -c "import json; json.load(open('/tmp/previous_profile.json'))"; then
+            cp /tmp/previous_profile.json profile.json
+            git add profile.json
+          fi
+          if [ -s /tmp/profile.log ]; then
+            cp /tmp/profile.log profile.log
+            git add profile.log
           fi
           git commit -m "Update fundamentals snapshot"
           git push --force origin data-new:data

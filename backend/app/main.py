@@ -16,6 +16,7 @@ from app.routers import ownership_router
 from app.routers import earnings_router
 from app.routers import events_router
 from app.routers import documents_router
+from app.routers import profile_router
 from app.services.data_fetcher import warm_cache
 from app.services import usage_tracker
 from app.routers.market import DEFAULT_WATCHLIST, INDICES
@@ -77,6 +78,7 @@ app.include_router(ownership_router.router)  # /api/stock/{symbol}/ownership
 app.include_router(earnings_router.router)  # /api/stock/{symbol}/earnings
 app.include_router(events_router.router)  # /api/stock/{symbol}/events
 app.include_router(documents_router.router)  # /api/stock/{symbol}/documents
+app.include_router(profile_router.router)  # /api/stock/{symbol}/profile
 
 @app.get("/")
 def root():

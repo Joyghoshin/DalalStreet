@@ -18,6 +18,7 @@ import StockOwnership from "./StockOwnership";
 import StockEarnings from "./StockEarnings";
 import StockEvents from "./StockEvents";
 import StockDocuments from "./StockDocuments";
+import StockAbout from "./StockAbout";
 import StockJumpBar, { AiToolkitPlaceholder } from "./StockShortcuts";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
@@ -474,9 +475,6 @@ export default function StockDetail() {
                   <div id="sec-key-metrics" style={{ scrollMarginTop: stickyH + 16 }}>
                     <StockKeyMetrics overview={overview} />
                   </div>
-                  <div id="sec-faqs" style={{ scrollMarginTop: stickyH + 16 }}>
-                    <StockFaqs overview={overview} />
-                  </div>
                   <div id="sec-factors" style={{ scrollMarginTop: stickyH + 16 }}>
                     <StockFactors symbol={overview.symbol} />
                   </div>
@@ -506,6 +504,12 @@ export default function StockDetail() {
                   </div>
                   <div id="sec-documents" style={{ scrollMarginTop: stickyH + 16 }}>
                     <StockDocuments symbol={overview.symbol} />
+                  </div>
+                  <div id="sec-about" style={{ scrollMarginTop: stickyH + 16 }}>
+                    <StockAbout symbol={overview.symbol} />
+                  </div>
+                  <div id="sec-faqs" style={{ scrollMarginTop: stickyH + 16 }}>
+                    <StockFaqs overview={overview} />
                   </div>
                 </div>
 

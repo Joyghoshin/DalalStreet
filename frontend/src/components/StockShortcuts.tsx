@@ -70,7 +70,7 @@ const ITEMS: Item[] = [
   { label: "Earnings History", id: "sec-earnings" },
   { label: "Events Timeline", id: "sec-events" },
   { label: "Documents", id: "sec-documents" },
-  { label: "About Business" },
+  { label: "About Business", id: "sec-about" },
   { label: "FAQs", id: "sec-faqs" },
 ];
 
