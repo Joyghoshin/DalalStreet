@@ -98,7 +98,7 @@ jobs:
           INDIANAPI_KEY: ${{ secrets.INDIANAPI_KEY }}
         run: |
           curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/shareholding.json" -o /tmp/previous_shareholding.json || echo "No previous shareholding yet"
-          ARGS="--symbols-from /tmp/fundamentals.json --out /tmp/shareholding.json --max-calls 60"
+          ARGS="--symbols-from /tmp/fundamentals.json --out /tmp/shareholding.json --max-calls 25"
           if [ -s /tmp/previous_shareholding.json ]; then
             ARGS="$ARGS --previous /tmp/previous_shareholding.json"
           fi
@@ -113,6 +113,16 @@ jobs:
             ARGS="$ARGS --previous /tmp/previous_earnings.json"
           fi
           python scripts/update_earnings.py $ARGS
+
+      - name: Build the events timeline
+        continue-on-error: true
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/events.json" -o /tmp/previous_events.json || echo "No previous events yet"
+          ARGS="--symbols-from /tmp/fundamentals.json --out /tmp/events.json --log /tmp/events.log --max-minutes 45"
+          if [ -s /tmp/previous_events.json ]; then
+            ARGS="$ARGS --previous /tmp/previous_events.json"
+          fi
+          python scripts/update_events.py $ARGS
 
       - name: Check the snapshot
         run: |
@@ -179,6 +189,17 @@ jobs:
           if [ -s /tmp/earnings.log ]; then
             cp /tmp/earnings.log earnings.log
             git add earnings.log
+          fi
+          if [ -s /tmp/events.json ]; then
+            cp /tmp/events.json events.json
+            git add events.json
+          elif [ -s /tmp/previous_events.json ] && python -c "import json; json.load(open('/tmp/previous_events.json'))"; then
+            cp /tmp/previous_events.json events.json
+            git add events.json
+          fi
+          if [ -s /tmp/events.log ]; then
+            cp /tmp/events.log events.log
+            git add events.log
           fi
           git commit -m "Update fundamentals snapshot"
           git push --force origin data-new:data
