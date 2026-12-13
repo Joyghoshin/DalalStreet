@@ -1,52 +1,53 @@
-"""One-off probe: can the GitHub runner read exchange announcement / corporate-action feeds? No keys involved."""
-import json, sys, urllib.request, urllib.error, http.cookiejar
-from datetime import date, timedelta
+"""One-off probe 2: full sample records from the NSE feeds + a burst test. No keys involved."""
+import json, time, urllib.request, urllib.error, http.cookiejar
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+H = {"User-Agent": UA, "Accept": "application/json, text/plain, */*", "Accept-Language": "en-US,en;q=0.9", "Referer": "https://www.nseindia.com/"}
 out = []
+op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
-def show(name, fn):
+def get(url, timeout=25):
+    with op.open(urllib.request.Request(url, headers=H), timeout=timeout) as r:
+        return r.status, r.read(2_000_000).decode("utf-8", "replace")
+
+def records(body):
+    j = json.loads(body)
+    return j.get("data") if isinstance(j, dict) and isinstance(j.get("data"), list) else (j if isinstance(j, list) else [])
+
+try: get("https://www.nseindia.com/", 15)
+except Exception as e: out.append(f"home: {type(e).__name__} {str(e)[:80]}")
+
+feeds = {
+  "announcements": "https://www.nseindia.com/api/corporate-announcements?index=equities&symbol={s}",
+  "corporate_actions": "https://www.nseindia.com/api/corporates-corporateActions?index=equities&symbol={s}",
+  "insider_pit": "https://www.nseindia.com/api/corporates-pit?index=equities&symbol={s}",
+  "board_meetings": "https://www.nseindia.com/api/corporate-board-meetings?index=equities&symbol={s}",
+  "bulk_deals": "https://www.nseindia.com/api/historical/bulk-deals?symbol={s}&from=01-11-2026&to=13-12-2026",
+  "block_deals": "https://www.nseindia.com/api/historical/block-deals?symbol={s}&from=01-11-2026&to=13-12-2026",
+  "large_deals_snapshot": "https://www.nseindia.com/api/snapshot-capital-market-largedeals",
+}
+for name, url in feeds.items():
     try:
-        status, body = fn()
-        head = body[:350].replace("\n", " ")
-        n = ""
+        st, body = get(url.format(s="COFORGE"))
         try:
-            j = json.loads(body)
-            if isinstance(j, dict):
-                n = " keys=" + ",".join(list(j)[:8])
-                for k in ("Table", "data", "rows"):
-                    if isinstance(j.get(k), list):
-                        n += f" {k}[{len(j[k])}]"
-            elif isinstance(j, list):
-                n = f" list[{len(j)}]"
+            recs = records(body)
+            if name == "large_deals_snapshot":
+                j = json.loads(body); recs = [{k: (v[:1] if isinstance(v, list) else v)} for k, v in j.items()][:4]
+            out.append(f"== {name}: HTTP {st}, {len(recs)} records; first 2 in full:\n" + json.dumps(recs[:2], indent=1)[:2600])
         except Exception:
-            pass
-        out.append(f"{name}: HTTP {status}{n}\n    {head}")
-    except urllib.error.HTTPError as e:
-        out.append(f"{name}: HTTP {e.code} {e.reason}")
+            out.append(f"== {name}: HTTP {st}, not JSON: {body[:160]!r}")
     except Exception as e:
-        out.append(f"{name}: ERROR {type(e).__name__}: {str(e)[:200]}")
+        out.append(f"== {name}: {type(e).__name__} {str(e)[:150]}")
+    time.sleep(1)
 
-def get(url, headers, opener=None, timeout=25):
-    req = urllib.request.Request(url, headers=headers)
-    with (opener.open(req, timeout=timeout) if opener else urllib.request.urlopen(req, timeout=timeout)) as r:
-        return r.status, r.read(400000).decode("utf-8", "replace")
-
-today = date.today(); frm = today - timedelta(days=30)
-bse_h = {"User-Agent": UA, "Referer": "https://www.bseindia.com/", "Origin": "https://www.bseindia.com", "Accept": "application/json"}
-show("BSE announcements (COFORGE 532541)", lambda: get(
-    "https://api.bseindia.com/BseIndiaAPI/api/AnnSubCategoryGetData/w?pageno=1&strCat=-1"
-    f"&strPrevDate={frm:%Y%m%d}&strScrip=532541&strSearch=P&strToDate={today:%Y%m%d}&strType=C&subcategory=-1", bse_h))
-show("BSE corporate actions (COFORGE)", lambda: get(
-    "https://api.bseindia.com/BseIndiaAPI/api/CorporateAction/w?scripcode=532541", bse_h))
-
-jar = http.cookiejar.CookieJar()
-op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-nse_h = {"User-Agent": UA, "Accept": "application/json, text/plain, */*", "Accept-Language": "en-US,en;q=0.9", "Referer": "https://www.nseindia.com/"}
-show("NSE home (cookies)", lambda: get("https://www.nseindia.com/", {**nse_h, "Accept": "text/html"}, op))
-show("NSE announcements (COFORGE)", lambda: get("https://www.nseindia.com/api/corporate-announcements?index=equities&symbol=COFORGE", nse_h, op))
-show("NSE corporate actions (COFORGE)", lambda: get("https://www.nseindia.com/api/corporates-corporateActions?index=equities&symbol=COFORGE", nse_h, op))
-show("NSE bulk/block deals", lambda: get("https://www.nseindia.com/api/historical/bulk-deals?symbol=COFORGE", nse_h, op))
-show("NSE insider (PIT)", lambda: get("https://www.nseindia.com/api/corporates-pit?index=equities&symbol=COFORGE", nse_h, op))
+syms = "RELIANCE TCS INFY HDFCBANK ICICIBANK SBIN ITC LT AXISBANK MARUTI TITAN WIPRO ONGC NTPC ADANIENT".split()
+codes, t0 = [], time.time()
+for s in syms:
+    try:
+        st, body = get(feeds["announcements"].format(s=s)); codes.append(f"{s}:{st}:{len(records(body))}")
+    except urllib.error.HTTPError as e: codes.append(f"{s}:HTTP{e.code}")
+    except Exception as e: codes.append(f"{s}:{type(e).__name__}")
+    time.sleep(0.7)
+out.append(f"== burst of {len(syms)} announcement calls in {time.time()-t0:.0f}s: " + " ".join(codes))
 open("events_probe.txt", "w", encoding="utf-8").write("\n\n".join(out) + "\n")
 print("\n\n".join(out))
