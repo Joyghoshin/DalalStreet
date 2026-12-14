@@ -147,6 +147,7 @@ jobs:
       - name: Snapshot BSE indices
         continue-on-error: true
         run: |
+          pip install bse || echo "bse package not installed"
           curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/bse_indices.json" -o /tmp/previous_bse_indices.json || echo "No previous BSE snapshot yet"
           python scripts/update_bse_snapshot.py --out /tmp/bse_indices.json --log /tmp/bse_indices.log
 
