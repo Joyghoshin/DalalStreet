@@ -67,9 +67,97 @@ def closes(ticker):
     return vals
 
 
-def build(indices=INDICES, fetch=closes):
+def _norm(name):
+    t = str(name or "").lower().replace("s&p", " ").replace("&", " and ")
+    t = "".join(c if c.isalnum() else " " for c in t)
+    return " ".join(w for w in t.split() if w not in ("bse", "index", "the", "tmc"))
+
+
+def _num(v):
+    try:
+        f = float(str(v).replace(",", ""))
+        return f if f == f else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _field(rec, want, avoid=()):
+    """First value whose key contains every word in `want` and none in `avoid` (case-insensitive)."""
+    for k, v in rec.items():
+        kl = str(k).lower()
+        if all(w in kl for w in want) and not any(a in kl for a in avoid):
+            n = _num(v)
+            if n is not None:
+                return n
+    return None
+
+
+def from_bse(log):
+    """All BSE indices for the latest session via the unofficial `bse` package (BSE's own endpoint)."""
+    try:
+        import tempfile
+        from datetime import date, timedelta
+        from bse import BSE
+    except Exception as e:
+        log.append(f"BSE source unavailable: {type(e).__name__}: {str(e)[:80]}")
+        return {}
+    found = None
+    try:
+        with BSE(download_folder=tempfile.mkdtemp()) as b:
+            for back in range(0, 8):
+                d = date.today() - timedelta(days=back)
+                if d.weekday() >= 5:
+                    continue
+                try:
+                    res = b.fetchAllIndicesDataByDate(d)
+                except Exception as e:
+                    log.append(f"BSE source {d}: {type(e).__name__}: {str(e)[:80]}")
+                    continue
+                if res:
+                    found = (d, res)
+                    break
+    except Exception as e:
+        log.append(f"BSE source failed: {type(e).__name__}: {str(e)[:80]}")
+        return {}
+    if not found:
+        log.append("BSE source returned nothing")
+        return {}
+    d, res = found
+    recs = []
+    if isinstance(res, dict):
+        for v in res.values():
+            if isinstance(v, list):
+                recs += [r for r in v if isinstance(r, dict)]
+    elif isinstance(res, list):
+        recs = [r for r in res if isinstance(r, dict)]
+    log.append(f"BSE source {d}: {len(recs)} records")
+    if recs:
+        log.append("BSE sample record: " + json.dumps(recs[0], default=str)[:400])
+    out, seen = {}, []
+    for r in recs:
+        name = next((str(v) for k, v in r.items() if "name" in str(k).lower() and isinstance(v, str)), None)
+        last = _field(r, ("close",), ("prev",)) or _field(r, ("ltp",)) or _field(r, ("current",)) or _field(r, ("value",))
+        prev = _field(r, ("prev", "close")) or _field(r, ("previous",))
+        if name:
+            seen.append(name)
+        if name and last and last > 0:
+            out[_norm(name)] = (last, prev)
+    log.append("BSE index names seen: " + "; ".join(seen)[:1500])
+    return out
+
+
+def build(indices=INDICES, fetch=closes, bse=None):
+    bse = bse or {}
     data, log = [], []
     for name, cands in indices:
+        hit = bse.get(_norm(name))
+        if hit:
+            last, prev = hit
+            chg = round(last - prev, 2) if prev else 0.0
+            data.append({"name": name, "ticker": "bseindia", "last": round(last, 2), "change": chg,
+                         "changePct": round(chg / prev * 100, 2) if prev else 0.0})
+            log.append(f"{name}: BSE OK {last:.2f}")
+            continue
         if not cands:
             log.append(f"{name}: no candidate ticker")
             continue
@@ -94,7 +182,9 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--log")
     a = ap.parse_args()
-    data, log = build()
+    log = []
+    data, log2 = build(bse=from_bse(log))
+    log += log2
     log.append(f"resolved {len(data)} of {len(INDICES)} indices")
     print("\n".join(log))
     if a.log:
