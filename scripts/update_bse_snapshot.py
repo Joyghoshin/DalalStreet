@@ -101,35 +101,38 @@ def from_bse(log):
     except Exception as e:
         log.append(f"BSE source unavailable: {type(e).__name__}: {str(e)[:80]}")
         return {}
-    found = None
+    def flatten(res):
+        out = []
+        if isinstance(res, dict):
+            for v in res.values():
+                if isinstance(v, list):
+                    out += [r for r in v if isinstance(r, dict)]
+        elif isinstance(res, list):
+            out = [r for r in res if isinstance(r, dict)]
+        return out
+
+    recs, d = [], None
     try:
         with BSE(download_folder=tempfile.mkdtemp()) as b:
-            for back in range(0, 8):
-                d = date.today() - timedelta(days=back)
-                if d.weekday() >= 5:
+            for back in range(0, 10):
+                day = date.today() - timedelta(days=back)
+                if day.weekday() >= 5:
                     continue
                 try:
-                    res = b.fetchAllIndicesDataByDate(d)
+                    got = flatten(b.fetchAllIndicesDataByDate(day))
                 except Exception as e:
-                    log.append(f"BSE source {d}: {type(e).__name__}: {str(e)[:80]}")
+                    log.append(f"BSE source {day}: {type(e).__name__}: {str(e)[:80]}")
                     continue
-                if res:
-                    found = (d, res)
+                if got:
+                    recs, d = got, day
                     break
+                log.append(f"BSE source {day}: no records yet")
     except Exception as e:
         log.append(f"BSE source failed: {type(e).__name__}: {str(e)[:80]}")
         return {}
-    if not found:
+    if not recs:
         log.append("BSE source returned nothing")
         return {}
-    d, res = found
-    recs = []
-    if isinstance(res, dict):
-        for v in res.values():
-            if isinstance(v, list):
-                recs += [r for r in v if isinstance(r, dict)]
-    elif isinstance(res, list):
-        recs = [r for r in res if isinstance(r, dict)]
     log.append(f"BSE source {d}: {len(recs)} records")
     if recs:
         log.append("BSE sample record: " + json.dumps(recs[0], default=str)[:400])
