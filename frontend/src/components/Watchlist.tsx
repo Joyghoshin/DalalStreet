@@ -1,17 +1,11 @@
 "use client";
 import { memo, useRef, useEffect, useState } from "react";
-import dynamic from "next/dynamic";
 import { usePriceStore, StockPrice } from "@/stores/priceStore";
 import { useShallow } from "zustand/react/shallow";
 import { formatINR, formatChange, formatVolume } from "@/lib/formatters";
 import { usePriceStream, fetchPrices, fetchDefaultPrices } from "@/hooks/usePriceStream";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-
-const StockChartModal = dynamic(() => import("@/components/StockChartModal").then(m => m.default), {
-  loading: () => <div style={{ height: 520, background: "var(--color-surface-card)", border: "1px solid var(--color-surface-border)", borderRadius: 16, display: "flex", alignItems: "center", justifyContent: "center", color: "#9ca3af" }}>Loading…</div>,
-  ssr: false,
-});
 
 // ── Market hours check (IST, Mon–Fri 09:15–15:30) ────────────────────────────
 function isMarketOpen(): boolean {
@@ -92,7 +86,7 @@ const PriceRow = memo(function PriceRow({
         <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
           {stock.symbol}
           {onChart && (
-            <span style={{ fontSize: 9, color: "#4b5563" }} title="Click row to view chart">📊</span>
+            <span style={{ fontSize: 9, color: "#4b5563" }} title="Open stock details">📊</span>
           )}
           {removable && (
             <button
@@ -220,7 +214,7 @@ function WatchTable({ children, empty }: {
 }
 
 // ── Main component ─────────────────────────────────────────────────────────────
-export default function Watchlist() {
+export default function Watchlist({ onSelectStock }: { onSelectStock?: (symbol: string) => void }) {
   const pricesMap = usePriceStore(s => s.prices);
 
   // Default watchlist = the Nifty 50. Starts from the built-in list, then takes the backend's current one.
@@ -261,7 +255,7 @@ export default function Watchlist() {
 
   // Active tab
   const [tab, setTab] = useState<"default" | "mine">("default");
-  const [chartSymbol, setChartSymbol] = useState<string | null>(null);
+  const setChartSymbol = (sym: string) => onSelectStock?.(sym);
 
   // User watchlist — always [] on SSR, hydrated client-side to avoid hydration mismatch
   const [myStocks, setMyStocks] = useState<string[]>([]);
@@ -485,13 +479,6 @@ export default function Watchlist() {
         )
       )}
 
-      {/* ── Chart modal ── */}
-      {chartSymbol && (
-        <StockChartModal
-          symbol={chartSymbol}
-          onClose={() => setChartSymbol(null)}
-        />
-      )}
     </div>
   );
 }

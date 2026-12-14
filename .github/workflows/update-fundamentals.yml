@@ -144,6 +144,12 @@ jobs:
           curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/indices.json" -o /tmp/previous_indices.json || echo "No previous index snapshot yet"
           python scripts/update_index_snapshot.py --out /tmp/indices.json
 
+      - name: Snapshot BSE indices
+        continue-on-error: true
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/bse_indices.json" -o /tmp/previous_bse_indices.json || echo "No previous BSE snapshot yet"
+          python scripts/update_bse_snapshot.py --out /tmp/bse_indices.json --log /tmp/bse_indices.log
+
       - name: Check the snapshot
         run: |
           if [ ! -s /tmp/fundamentals.json ]; then
@@ -241,6 +247,17 @@ jobs:
           elif [ -s /tmp/previous_indices.json ] && python -c "import json; json.load(open('/tmp/previous_indices.json'))"; then
             cp /tmp/previous_indices.json indices.json
             git add indices.json
+          fi
+          if [ -s /tmp/bse_indices.json ]; then
+            cp /tmp/bse_indices.json bse_indices.json
+            git add bse_indices.json
+          elif [ -s /tmp/previous_bse_indices.json ] && python -c "import json; json.load(open('/tmp/previous_bse_indices.json'))"; then
+            cp /tmp/previous_bse_indices.json bse_indices.json
+            git add bse_indices.json
+          fi
+          if [ -s /tmp/bse_indices.log ]; then
+            cp /tmp/bse_indices.log bse_indices.log
+            git add bse_indices.log
           fi
           if [ -s /tmp/profile.log ]; then
             cp /tmp/profile.log profile.log

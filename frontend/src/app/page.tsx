@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useState, useRef } from "react";
 import dynamic from "next/dynamic";
 import { usePriceStream } from "@/hooks/usePriceStream";
 import Watchlist    from "@/components/Watchlist";
@@ -40,6 +40,15 @@ export default function Dashboard() {
   usePriceStream(DEFAULT_SYMBOLS);
   const [refreshKey, setRefreshKey] = useState(0);
   const [activeTab,  setActiveTab]  = useState<Tab>("chat");
+  const [stockRequest, setStockRequest] = useState<{ symbol: string; nonce: number } | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  // Watchlist click: show that stock in the Stocks tab below and scroll to it
+  const openStock = (symbol: string) => {
+    setActiveTab("stocks");
+    setStockRequest({ symbol, nonce: Date.now() });
+    setTimeout(() => panelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+  };
 
   const tabStyle = (t: Tab) => ({
     borderRadius: 8, fontSize: 11,
@@ -91,10 +100,10 @@ export default function Dashboard() {
         gridTemplateColumns: "1fr",
       }}>
         <div className="min-w-0" style={{ display: "contents" }}>
-          <Watchlist />
+          <Watchlist onSelectStock={openStock} />
         </div>
 
-        <div className="min-w-0" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div ref={panelRef} className="min-w-0" style={{ display: "flex", flexDirection: "column", gap: 12, scrollMarginTop: 8 }}>
           <div style={{
             display: "flex", gap: 4, flexWrap: "wrap", justifyContent: "center",
             background: "var(--color-surface-card)",
@@ -116,7 +125,7 @@ export default function Dashboard() {
           {activeTab === "backtest"  && <Backtest />}
           {activeTab === "learn"     && <Learn />}
           {activeTab === "portfolio" && <Portfolio refreshKey={refreshKey} />}
-          {activeTab === "stocks"    && <StockDetail />}
+          {activeTab === "stocks"    && <StockDetail request={stockRequest} />}
         </div>
       </main>
     </div>

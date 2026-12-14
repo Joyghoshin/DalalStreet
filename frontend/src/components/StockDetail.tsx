@@ -147,7 +147,7 @@ function RangeBlock({
   );
 }
 
-export default function StockDetail() {
+export default function StockDetail({ request }: { request?: { symbol: string; nonce: number } | null }) {
   const [symbol, setSymbol] = useState("");
   const [overview, setOverview] = useState<StockOverview | null>(null);
   const [loading, setLoading] = useState(false);
@@ -187,6 +187,16 @@ export default function StockDetail() {
       setLoading(false);
     }
   };
+
+  // A click in the watchlist asks for a stock: fill the search box and load it
+  const lastNonce = useRef<number | null>(null);
+  useEffect(() => {
+    if (!request || lastNonce.current === request.nonce) return;
+    lastNonce.current = request.nonce;
+    setSymbol(request.symbol);
+    fetchOverview(request.symbol);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request?.nonce]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
