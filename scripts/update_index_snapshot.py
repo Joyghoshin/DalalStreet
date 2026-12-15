@@ -43,7 +43,7 @@ def main():
     rows = get("https://www.nseindia.com/api/allIndices").get("data")
     if not isinstance(rows, list) or not rows:
         sys.exit("allIndices returned no rows")
-    keep = ("index", "indexSymbol", "last", "variation", "percentChange", "previousClose")
+    keep = ("index", "indexSymbol", "last", "variation", "percentChange", "previousClose", "oneWeekAgo", "oneMonthAgo", "oneYearAgo", "perChange30d", "perChange365d", "advances", "declines")
     data = [{k: r.get(k) for k in keep} for r in rows if isinstance(r, dict) and r.get("index")]
 
     nifty50 = []

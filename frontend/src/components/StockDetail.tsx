@@ -19,7 +19,9 @@ import StockEarnings from "./StockEarnings";
 import StockEvents from "./StockEvents";
 import StockDocuments from "./StockDocuments";
 import StockAbout from "./StockAbout";
-import StockJumpBar, { AiToolkitPlaceholder } from "./StockShortcuts";
+import StockJumpBar from "./StockShortcuts";
+import AiToolkit from "./AiToolkit";
+import CompanyLogo from "./CompanyLogo";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
@@ -306,6 +308,7 @@ export default function StockDetail({ request }: { request?: { symbol: string; n
           >
             <div style={{ minWidth: 0, flex: isNarrow ? "1 1 auto" : "0 1 auto" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                <CompanyLogo symbol={overview.symbol} size={isNarrow ? 30 : 38} />
                 <h2
                   title={overview.company_name || overview.symbol}
                   style={{
@@ -371,7 +374,7 @@ export default function StockDetail({ request }: { request?: { symbol: string; n
 
             {!isNarrow && (
               <div style={{ flex: "none", marginLeft: "auto" }}>
-                <AiToolkitPlaceholder />
+                <AiToolkit symbol={overview.symbol} />
               </div>
             )}
           </div>

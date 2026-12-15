@@ -1,6 +1,7 @@
 "use client";
 import { memo, useRef, useEffect, useState } from "react";
 import { usePriceStore, StockPrice } from "@/stores/priceStore";
+import CompanyLogo from "./CompanyLogo";
 import { useShallow } from "zustand/react/shallow";
 import { formatINR, formatChange, formatVolume } from "@/lib/formatters";
 import { usePriceStream, fetchPrices, fetchDefaultPrices } from "@/hooks/usePriceStream";
@@ -84,6 +85,7 @@ const PriceRow = memo(function PriceRow({
     >
       <td style={{ padding: "10px 16px", fontSize: 13, fontWeight: 700, color: "var(--color-accent)" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+          <CompanyLogo symbol={stock.symbol} size={22} />
           {stock.symbol}
           {onChart && (
             <span style={{ fontSize: 9, color: "#4b5563" }} title="Open stock details">📊</span>

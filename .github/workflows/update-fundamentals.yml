@@ -151,6 +151,12 @@ jobs:
           curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/bse_indices.json" -o /tmp/previous_bse_indices.json || echo "No previous BSE snapshot yet"
           python scripts/update_bse_snapshot.py --out /tmp/bse_indices.json --log /tmp/bse_indices.log
 
+      - name: Build rotation history
+        continue-on-error: true
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/data/rrg_history.json" -o /tmp/previous_rrg_history.json || echo "No previous rotation history yet"
+          python scripts/update_rrg_history.py --symbols-from /tmp/fundamentals.json --peers /tmp/peers.json --out /tmp/rrg_history.json --log /tmp/rrg_history.log
+
       - name: Check the snapshot
         run: |
           if [ ! -s /tmp/fundamentals.json ]; then
@@ -259,6 +265,17 @@ jobs:
           if [ -s /tmp/bse_indices.log ]; then
             cp /tmp/bse_indices.log bse_indices.log
             git add bse_indices.log
+          fi
+          if [ -s /tmp/rrg_history.json ]; then
+            cp /tmp/rrg_history.json rrg_history.json
+            git add rrg_history.json
+          elif [ -s /tmp/previous_rrg_history.json ] && python -c "import json; json.load(open('/tmp/previous_rrg_history.json'))"; then
+            cp /tmp/previous_rrg_history.json rrg_history.json
+            git add rrg_history.json
+          fi
+          if [ -s /tmp/rrg_history.log ]; then
+            cp /tmp/rrg_history.log rrg_history.log
+            git add rrg_history.log
           fi
           if [ -s /tmp/profile.log ]; then
             cp /tmp/profile.log profile.log

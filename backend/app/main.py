@@ -19,6 +19,8 @@ from app.routers import documents_router
 from app.routers import profile_router
 from app.routers import sector_router
 from app.routers import bse_router
+from app.routers import toolkit_router
+from app.routers import rrg_router
 from app.routers.sector_router import NIFTY50
 from app.services.data_fetcher import warm_cache
 from app.services import usage_tracker
@@ -82,6 +84,8 @@ app.include_router(earnings_router.router)  # /api/stock/{symbol}/earnings
 app.include_router(events_router.router)  # /api/stock/{symbol}/events
 app.include_router(documents_router.router)  # /api/stock/{symbol}/documents
 app.include_router(sector_router.router)  # /api/market/sector-indices, /api/market/nifty50
+app.include_router(toolkit_router.router)  # /api/stock/{symbol}/toolkit/*, /api/market/logos
+app.include_router(rrg_router.router)  # /api/rrg/sectors, /api/rrg/stocks, /api/rrg/stock/{symbol}
 app.include_router(bse_router.router)  # /api/market/bse-indices
 app.include_router(profile_router.router)  # /api/stock/{symbol}/profile
 
