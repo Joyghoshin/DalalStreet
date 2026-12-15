@@ -2,6 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import CompanyLogo from "./CompanyLogo";
+import RrgChart from "./RrgChart";
+import type { StockRrgResp } from "./RrgChart";
+import SectorRotation from "./SectorRotation";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const SANS = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
@@ -68,6 +71,42 @@ function Empty({ text, onRetry }: { text: string; onRetry?: () => void }) {
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+function MiniRrg({ symbol, onOpen }: { symbol: string; onOpen: (sector: string | null) => void }) {
+  const { data, loading } = useFetch<StockRrgResp>(`${API}/api/rrg/stock/${encodeURIComponent(symbol)}?tf=daily`);
+  if (loading) return <div aria-busy style={{ height: 230, borderRadius: 12, background: "var(--color-surface-elevated)", opacity: 0.6 }} />;
+  const stock = data && data.available ? data.stock : null;
+  const sector = data && data.available ? data.sector : null;
+  const openBtn = (label: string, sectorName: string | null) => (
+    <button type="button" onClick={() => onOpen(sectorName)}
+      style={{ width: "100%", padding: "11px 14px", borderRadius: 10, border: "1px solid #16a34a", background: "#15803d", color: "#fff", fontSize: 14, fontWeight: 600, cursor: "pointer" }}>
+      → {label}
+    </button>
+  );
+  if (!stock) {
+    return (
+      <div style={{ display: "grid", gap: 10 }}>
+        <div style={{ fontSize: 13, color: "#9ca3af", lineHeight: 1.5 }}>A movement chart is not available for {symbol} yet. It needs a sector with enough price history. You can still look at every sector.</div>
+        {openBtn("See Sector Movement", null)}
+      </div>
+    );
+  }
+  const n = (stock.path_ratio || []).length;
+  const series = [
+    ...(sector ? [{ id: sector.name, label: sector.name.replace(/^Nifty /, ""), color: "#a3e635", ratio: sector.path_ratio, mom: sector.path_momentum }] : []),
+    { id: stock.name, label: stock.name, color: "#ffffff", ratio: stock.path_ratio, mom: stock.path_momentum, bold: true },
+  ];
+  return (
+    <div style={{ display: "grid", gap: 10 }}>
+      <RrgChart compact series={series} upto={n - 1} tail={12} ariaLabel={`${symbol} and its sector against the Nifty 50`} />
+      <div style={{ fontSize: 13.5, color: "#d1d5db", lineHeight: 1.5 }}>
+        <strong style={{ color: "#fff" }}>{stock.name}</strong> is in the {stock.quadrant} quadrant (RS-Ratio {stock.ratio.toFixed(1)}, RS-Momentum {stock.momentum.toFixed(1)}).
+        {sector ? <> Its sector, {sector.name.replace(/^Nifty /, "")}, is {sector.quadrant}{sector.kind === "basket" ? " (basket of tracked stocks)" : ""}.</> : null}
+      </div>
+      {openBtn("See Sector Movement", sector ? sector.name : null)}
     </div>
   );
 }
@@ -171,15 +210,16 @@ function NotesView({ symbol, kind }: { symbol: string; kind: "insights" | "morni
 
 export default function AiToolkit({ symbol }: { symbol: string }): React.JSX.Element {
   const [open, setOpen] = useState<ToolId | null>(null);
+  const [rrg, setRrg] = useState<{ sector: string | null } | null>(null);
   const tool = TOOLS.find(t => t.id === open) || null;
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(null); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !rrg) setOpen(null); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
-  useEffect(() => { setOpen(null); }, [symbol]);
+  }, [open, rrg]);
+  useEffect(() => { setOpen(null); setRrg(null); }, [symbol]);
 
   const icon = (d: string) => (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>
@@ -220,7 +260,12 @@ export default function AiToolkit({ symbol }: { symbol: string }): React.JSX.Ele
             <button type="button" onClick={() => setOpen(null)} aria-label="Close" style={{ width: 32, height: 32, borderRadius: 8, border: "1px solid var(--color-surface-border)", background: "transparent", color: "#e5e7eb", cursor: "pointer", fontSize: 16 }}>✕</button>
           </div>
           <div style={{ flex: 1, overflow: "auto", padding: 16 }}>
-            {tool.id === "rotation" && <RotationView symbol={symbol} />}
+            {tool.id === "rotation" && (
+              <div style={{ display: "grid", gap: 18 }}>
+                <MiniRrg symbol={symbol} onOpen={sector => setRrg({ sector })} />
+                <RotationView symbol={symbol} />
+              </div>
+            )}
             {tool.id === "insights" && <NotesView symbol={symbol} kind="insights" />}
             {tool.id === "morning" && <NotesView symbol={symbol} kind="morning" />}
           </div>
@@ -229,6 +274,7 @@ export default function AiToolkit({ symbol }: { symbol: string }): React.JSX.Ele
           </div>
         </div>
       )}
+      {rrg && <SectorRotation initialSector={rrg.sector} focusSymbol={symbol} onClose={() => setRrg(null)} />}
     </>
   );
 }
