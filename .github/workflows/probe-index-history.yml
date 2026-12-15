@@ -1,0 +1,27 @@
+name: Probe index history
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install yfinance==1.5.2 requests lxml
+      - name: Run probe
+        run: python scripts/probe_index_history.py 2>&1 | tee /tmp/result.txt
+      - name: Publish result to probe-output branch
+        run: |
+          cd /tmp && rm -rf out && mkdir out && cd out
+          git init -q -b probe-output
+          cp /tmp/result.txt result.txt
+          git config user.name "probe-bot"; git config user.email "probe@users.noreply.github.com"
+          git add result.txt && git commit -qm "index history probe"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" probe-output
