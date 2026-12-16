@@ -47,7 +47,7 @@ export default function StockCreditRatings({ symbol }: { symbol: string }): Reac
 
       {items.length === 0 ? (
         <div style={{ padding: "16px 0 4px", fontSize: 14, color: "#9ca3af", lineHeight: 1.5 }}>
-          No credit rating filings in the last 12 months. Companies without rated debt will not appear here.
+          No credit rating notices found in the recent exchange filings we hold for this company. Companies without rated debt will not appear here.
         </div>
       ) : (
         <>
