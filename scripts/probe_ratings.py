@@ -1,4 +1,4 @@
-"""Probe 6: one company's rating history from NSE's feed, and whether the XBRL file has the instrument table.
+"""Probe 7 (name matching + XBRL): one company's rating history from NSE's feed, and whether the XBRL file has the instrument table.
 Public exchange data only. No keys. Prints a plain report."""
 import http.cookiejar, json, re, time, urllib.request, collections
 
@@ -33,24 +33,29 @@ def parse_d(s):
     except Exception:
         return (0, 0, 0)
 
-for sym in ("COFORGE", "INFY", "TCS", "RELIANCE", "HDFCBANK", "BAJFINANCE", "SWIGGY"):
-    rs = sorted(bysym.get(sym, []), key=lambda r: parse_d(r.get("DateofCR")), reverse=True)
-    print(f"\n-- {sym}: {len(rs)} records; agencies {sorted({r.get('NameOfCRAgency') for r in rs})}; dates {[r.get('DateofCR') for r in rs[:6]]}")
+names = collections.Counter(r.get("CompanyName") for r in rows)
+print("distinct company names:", len(names), "| records with no Symbol:", sum(1 for r in rows if not r.get("Symbol")))
+print("symbols present:", sorted(bysym))
+TOKENS = {"COFORGE": "coforge", "INFY": "infosys", "TCS": "tata consultancy", "RELIANCE": "reliance industries",
+          "HDFCBANK": "hdfc bank", "BAJFINANCE": "bajaj finance", "SWIGGY": "swiggy", "ITC": "itc limited", "LT": "larsen"}
+for sym, tok in TOKENS.items():
+    rs = sorted([r for r in rows if tok in str(r.get("CompanyName", "")).lower()], key=lambda r: parse_d(r.get("DateofCR")), reverse=True)
+    bysym[sym + "#name"] = rs
+    print(f"\n-- {sym} (name contains '{tok}'): {len(rs)} records; names {sorted({r.get('CompanyName') for r in rs})[:4]}; agencies {sorted({r.get('NameOfCRAgency') for r in rs})}; dates {[r.get('DateofCR') for r in rs[:6]]}")
     for r in rs[:2]:
         print("   ", json.dumps({k: v for k, v in r.items() if v not in (None, "", "-")})[:1100])
+print("\nsample of company names:", [n for n, _ in names.most_common(15)])
 
 tried = 0
-for sym in ("COFORGE", "INFY", "TCS", "RELIANCE", "HDFCBANK"):
-    rs = [r for r in bysym.get(sym, []) if r.get("XbrlFileName")]
-    if not rs or tried >= 3: continue
-    rs.sort(key=lambda r: parse_d(r.get("DateofCR")), reverse=True)
-    name = rs[0]["XbrlFileName"]; tried += 1
-    cands = [name] if name.startswith("http") else [
-        "https://nsearchives.nseindia.in/corporate/" + name,
-        "https://nsearchives.nseindia.in/corporate/xbrl/" + name,
-        "https://archives.nseindia.com/corporate/xbrl/" + name,
-        "https://www.nseindia.com/corporate/xbrl/" + name,
-    ]
+picks = []
+for sym in TOKENS:
+    rs = [r for r in bysym.get(sym + "#name", []) if r.get("XbrlFileName")]
+    if rs: picks.append((sym, rs[0]))
+if not picks and rows:
+    picks.append(("first record in feed", rows[0]))
+for sym, rec in picks[:3]:
+    name = rec["XbrlFileName"]
+    cands = [name] if name.startswith("http") else ["https://nsearchives.nseindia.in/corporate/xbrl/" + name]
     print(f"\n== XBRL for {sym}: {name}")
     for u in cands:
         c, t = fetch(u, "*/*")
@@ -58,5 +63,4 @@ for sym in ("COFORGE", "INFY", "TCS", "RELIANCE", "HDFCBANK"):
         if c == 200 and t:
             kw = {k: len(re.findall(k, t, re.I)) for k in ("Amount", "Instrument", "Facility", "Rated", "Crore", "Lakh", "Rating")}
             print("   keyword counts:", kw)
-            print("   first 1800 chars:", re.sub(r"\s+", " ", t)[:1800])
-            break
+            print("   first 2500 chars:", re.sub(r"\s+", " ", t)[:2500])
