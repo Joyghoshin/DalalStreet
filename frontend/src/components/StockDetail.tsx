@@ -18,6 +18,7 @@ import StockOwnership from "./StockOwnership";
 import StockEarnings from "./StockEarnings";
 import StockEvents from "./StockEvents";
 import StockDocuments from "./StockDocuments";
+import StockCreditRatings from "./StockCreditRatings";
 import StockAbout from "./StockAbout";
 import StockJumpBar from "./StockShortcuts";
 import AiToolkit from "./AiToolkit";
@@ -517,6 +518,9 @@ export default function StockDetail({ request }: { request?: { symbol: string; n
                   </div>
                   <div id="sec-documents" style={{ scrollMarginTop: stickyH + 16 }}>
                     <StockDocuments symbol={overview.symbol} />
+                  </div>
+                  <div id="sec-credit" style={{ scrollMarginTop: stickyH + 16 }}>
+                    <StockCreditRatings symbol={overview.symbol} />
                   </div>
                   <div id="sec-about" style={{ scrollMarginTop: stickyH + 16 }}>
                     <StockAbout symbol={overview.symbol} />
