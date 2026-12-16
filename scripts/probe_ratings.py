@@ -1,48 +1,62 @@
-"""Probe 5: what does NSE's credit-rating feed hold, and can we pick out one company's ratings?
+"""Probe 6: one company's rating history from NSE's feed, and whether the XBRL file has the instrument table.
 Public exchange data only. No keys. Prints a plain report."""
-import http.cookiejar, json, time, urllib.request, collections
+import http.cookiejar, json, re, time, urllib.request, collections
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 H = {"User-Agent": UA, "Accept": "application/json, text/plain, */*", "Accept-Language": "en-US,en;q=0.9", "Referer": "https://www.nseindia.com/"}
+op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
-def get(url):
-    op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+def fetch(url, accept=None):
+    h = dict(H)
+    if accept: h["Accept"] = accept
     try:
-        op.open(urllib.request.Request("https://www.nseindia.com/", headers={**H, "Accept": "text/html"}), timeout=20).read(500)
+        r = op.open(urllib.request.Request(url, headers=h), timeout=45)
+        return r.status, r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, ""
     except Exception as e:
-        print("  warm-up failed:", type(e).__name__)
-    time.sleep(2)
+        return 0, f"{type(e).__name__}: {str(e)[:80]}"
+
+fetch("https://www.nseindia.com/", "text/html"); time.sleep(2)
+code, body = fetch("https://www.nseindia.com/api/corporate-credit-rating?index=equities&from_date=01-01-2025&to_date=15-12-2026")
+print("feed:", code, len(body))
+rows = json.loads(body) if code == 200 else []
+print("records:", len(rows), "| with Symbol:", sum(1 for r in rows if r.get("Symbol")), "| distinct symbols:", len({r.get("Symbol") for r in rows if r.get("Symbol")}))
+bysym = collections.defaultdict(list)
+for r in rows:
+    if r.get("Symbol"): bysym[r["Symbol"]].append(r)
+print("XbrlFileName present:", sum(1 for r in rows if r.get("XbrlFileName")), "| sample names:", [r.get("XbrlFileName") for r in rows[:3]])
+
+def parse_d(s):
     try:
-        r = op.open(urllib.request.Request(url, headers=H), timeout=40)
-        return json.loads(r.read().decode("utf-8", "replace"))
-    except Exception as e:
-        return f"ERR {type(e).__name__}: {str(e)[:100]}"
+        d, m, y = (s or "").split("-"); return (int(y), int(m), int(d))
+    except Exception:
+        return (0, 0, 0)
 
-BASE = "https://www.nseindia.com/api/corporate-credit-rating?index=equities"
-variants = {
-    "plain": BASE,
-    "symbol=COFORGE": BASE + "&symbol=COFORGE",
-    "symbol=INFY": BASE + "&symbol=INFY",
-    "dates 2026": BASE + "&from_date=01-01-2026&to_date=15-12-2026",
-    "dates 2024-26": BASE + "&from_date=01-01-2024&to_date=15-12-2026",
-}
-data = {}
-for name, url in variants.items():
-    d = get(url)
-    data[name] = d
-    print(f"== {name}: " + (f"{len(d)} records" if isinstance(d, list) else str(d)[:160]))
+for sym in ("COFORGE", "INFY", "TCS", "RELIANCE", "HDFCBANK", "BAJFINANCE", "SWIGGY"):
+    rs = sorted(bysym.get(sym, []), key=lambda r: parse_d(r.get("DateofCR")), reverse=True)
+    print(f"\n-- {sym}: {len(rs)} records; agencies {sorted({r.get('NameOfCRAgency') for r in rs})}; dates {[r.get('DateofCR') for r in rs[:6]]}")
+    for r in rs[:2]:
+        print("   ", json.dumps({k: v for k, v in r.items() if v not in (None, "", "-")})[:1100])
 
-main = next((d for d in data.values() if isinstance(d, list) and d), [])
-if main:
-    print("\nFIELDS:", sorted(main[0].keys()))
-    print("distinct companies:", len({r.get('CompanyName') for r in main}))
-    dates = [r.get("DateofCR") for r in main if r.get("DateofCR")]
-    print("DateofCR sample (first/last):", dates[:2], dates[-2:])
-    for k in ("Subject", "RatingAction", "NameOfCRAgency", "Outlook"):
-        print(k, dict(collections.Counter(r.get(k) for r in main).most_common(8)))
-    print("records with a Symbol:", sum(1 for r in main if r.get("Symbol")))
-    for token in ("coforge", "infosys", "reliance industries", "hdfc bank", "bajaj finance", "tata consultancy", "swiggy"):
-        m = [r for r in main if token in str(r.get("CompanyName", "")).lower()]
-        print(f"\n-- {token}: {len(m)} records")
-        for r in m[:2]:
-            print("   ", json.dumps({k: v for k, v in r.items() if v not in (None, "", "-")})[:900])
+tried = 0
+for sym in ("COFORGE", "INFY", "TCS", "RELIANCE", "HDFCBANK"):
+    rs = [r for r in bysym.get(sym, []) if r.get("XbrlFileName")]
+    if not rs or tried >= 3: continue
+    rs.sort(key=lambda r: parse_d(r.get("DateofCR")), reverse=True)
+    name = rs[0]["XbrlFileName"]; tried += 1
+    cands = [name] if name.startswith("http") else [
+        "https://nsearchives.nseindia.in/corporate/" + name,
+        "https://nsearchives.nseindia.in/corporate/xbrl/" + name,
+        "https://archives.nseindia.com/corporate/xbrl/" + name,
+        "https://www.nseindia.com/corporate/xbrl/" + name,
+    ]
+    print(f"\n== XBRL for {sym}: {name}")
+    for u in cands:
+        c, t = fetch(u, "*/*")
+        print("  ", c, len(t), u)
+        if c == 200 and t:
+            kw = {k: len(re.findall(k, t, re.I)) for k in ("Amount", "Instrument", "Facility", "Rated", "Crore", "Lakh", "Rating")}
+            print("   keyword counts:", kw)
+            print("   first 1800 chars:", re.sub(r"\s+", " ", t)[:1800])
+            break
