@@ -1,0 +1,13 @@
+run 2026-12-18: stocks updated 0, failed requests 15, previous symbols 204, result symbols 204, 456s
+AADHARHFC ann: Blocked: HTTPError: HTTP Error 403: Forbidden
+AADHARHFC ca: Blocked: HTTPError: HTTP Error 403: Forbidden
+AADHARHFC pit: Blocked: HTTPError: HTTP Error 403: Forbidden
+ABB ann: Blocked: HTTPError: HTTP Error 403: Forbidden
+ABB ca: Blocked: HTTPError: HTTP Error 403: Forbidden
+ABB pit: Blocked: HTTPError: HTTP Error 403: Forbidden
+ACC ann: Blocked: HTTPError: HTTP Error 403: Forbidden
+ACC ca: Blocked: HTTPError: HTTP Error 403: Forbidden
+ACC pit: Blocked: HTTPError: HTTP Error 403: Forbidden
+ACMESOLAR ann: Blocked: HTTPError: HTTP Error 403: Forbidden
+ACMESOLAR ca: Blocked: HTTPError: HTTP Error 403: Forbidden
+ACMESOLAR pit: Blocked: HTTPError: HTTP Error 403: Forbidden
