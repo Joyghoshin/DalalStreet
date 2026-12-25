@@ -1,0 +1,25 @@
+204 tracked stocks, 192 with a sector label
+no data: AIRINDIA.NS
+no data: AROHAN.NS
+no data: ASIRVAD.NS
+no data: FINOLEX.NS
+no data: HSL.NS
+no data: IIFLFIN.NS
+no data: INTERGLOBE.NS
+no data: JSPL.NS
+no data: LTIM.NS
+no data: SPICEJET.NS
+no data: TATAMOTORS.NS
+no data: WELSPUNIND.NS
+indices fetched: 15 of 15; stocks fetched: 192 of 204
+basket Nifty Capital Goods: 19 stocks, 287 days
+basket Nifty Cement: 9 stocks, 287 days
+basket Nifty Chemicals: 4 stocks, 287 days
+basket Nifty Construction: 5 stocks, 287 days
+basket Nifty Consumer Durables: 7 stocks, 287 days
+basket Nifty Consumer Services: 8 stocks, 287 days
+basket Nifty Housing Finance: 7 stocks, 287 days
+basket Nifty Oil & Gas: 5 stocks, 287 days
+basket Nifty Power: 8 stocks, 287 days
+basket Nifty Telecommunications: 8 stocks, 287 days
+wrote /tmp/rrg_history.json: 288 days to 2026-12-24, 14 indices, 10 baskets, 180 stocks
