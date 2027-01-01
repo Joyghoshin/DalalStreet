@@ -1,0 +1,47 @@
+BSE source 2027-01-01: 152 records
+BSE sample record: {"I_name": "BSE SENSEX", "date": "2027-01-01T00:00:00", "I_open": "82051.02", "I_high": "82373.70", "I_low": "81782.66", "I_close": "82154.55", "Chg": "-94.64", "ChgPer": "-0.12", "Volume": "0.91", "Turnover": "607.68", "I_pe": "20.67", "I_pb": "4.39", "I_yl": "0.93", "Prev_Close": "82249.19", "Flag": 1}
+BSE index names seen: BSE SENSEX; BSE 100; BSE 200; BSE 500; BSE 500 CAPITAL GOODS; BSE 500 CONSUMER DURABLES; BSE PSU; BSE TECK; BSE BANKEX; BSE 500 AUTO; BSE 500 METAL; BSE 500 OIL & GAS; BSE DOLLEX 30; BSE DOLLEX 100; BSE DOLLEX 200; BSE 500 REALTY; BSE POWER; BSE IPO; BSE SME IPO; BSE India Infrastructure Index; BSE CPSE; BSE MidCap; BSE SmallCap; BSE Fast Moving Consumer Goods; BSE Healthcare; BSE Information Technology; BSE India Manufacturing Index; BSE AllCap; BSE Commodities; BSE Consumer Discretionary; BSE Energy; BSE Financial Services; BSE Industrials; BSE LargeCap; BSE MidCap Select Index; BSE SmallCap Select Index; BSE Telecommunication; BSE Utilities; BSE SENSEX 50; BSE SENSEX Next 50; BSE Bharat 22 Index; BSE 100 ESG Index; BSE 150 MidCap Index; BSE 250 SmallCap Index; BSE 250 LargeMidCap Index; BSE 400 MidSmallCap Index; BSE Dividend Stability Index; BSE Enhanced Value Index; BSE Low Volatility Index; BSE Momentum Index; BSE Quality Index ; BSE Diversified Financials Revenue Growth Index; BSE 100 LargeCap TMC Index; BSE Private Banks Index; BSE Services; BSE SENSEX NEXT 30; BSE SENSEX SIXTY; BSE SENSEX SIXTY 65:35; BSE POWER & ENERGY; BSE 200 EQUAL WEIGHT INDEX; BSE INTERNET ECONOMY; BSE CAPITAL MARKETS & INSURANCE; BSE Focused IT ; BSE PREMIUM CONSUMPTION; BSE FOCUSED MIDCAP; BSE SELECT BUSINESS GROUPS; BSE SENSEX EQUAL WEIGHT; BSE SELECT IPO; BSE PSU BANK; BSE INDIA SECTOR LEADERS; BSE 1000; BSE NEXT 500; BSE 250 MICROCAP; BSE Next 250 MICROCAP; BSE 1000 MULTICAP EQUAL SIZE WEIG
+BSE SENSEX 50: BSE OK 8458.53
+BSE SENSEX Next 50: BSE OK 15153.61
+BSE SENSEX Next 30: BSE OK 41717.53
+BSE SENSEX Sixty: BSE OK 34317.91
+BSE India 150: BSE OK 19228.40
+BSE 100: BSE OK 26697.80
+BSE 200: BSE OK 11560.19
+BSE 500: BSE OK 37014.97
+BSE 1000: BSE OK 11042.23
+BSE Total Market: BSE OK 11042.23
+BSE AllCap: BSE OK 10809.70
+BSE LargeCap: BSE OK 9791.23
+BSE MidCap: BSE OK 46506.38
+BSE SmallCap: BSE OK 55109.44
+BSE 150 MidCap: BSE OK 16429.25
+BSE 250 SmallCap: BSE OK 6917.72
+BSE 250 LargeMidCap: BSE OK 11006.97
+BSE 400 MidSmallCap: BSE OK 12294.43
+BSE 250 MicroCap: BSE OK 18561.61
+BSE BANKEX: BSE OK 70917.56
+BSE Information Technology: BSE OK 30087.77
+BSE TECK: BSE OK 15834.85
+BSE Healthcare: BSE OK 57622.42
+BSE Auto: BSE-AUTO.BO no data
+BSE Fast Moving Consumer Goods: BSE OK 17618.49
+BSE Consumer Durables: BSE-CD.BO no data
+BSE Consumer Discretionary: BSE OK 10323.03
+BSE Capital Goods: BSE-CG.BO no data
+BSE Industrials: BSE OK 15292.88
+BSE Metal: BSE-METAL.BO no data
+BSE Oil & Gas: BSE-OIL&GAS.BO no data
+BSE Oil & Gas: BSE-OILGAS.BO no data
+BSE Energy: BSE OK 10911.45
+BSE Power: BSE OK 6895.52
+BSE Utilities: BSE OK 5074.57
+BSE Realty: BSE-REALTY.BO no data
+BSE Financial Services: BSE OK 13189.11
+BSE Insurance: BSE OK 1481.49
+BSE Housing Finance: BSE OK 1307.66
+BSE Hospitals: BSE OK 5504.68
+BSE Telecommunication: BSE OK 3340.06
+BSE Commodities: BSE OK 7705.82
+BSE Services: BSE OK 1608.16
+resolved 36 of 42 indices
